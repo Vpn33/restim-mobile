@@ -10,6 +10,9 @@ import com.restim.mobile.math.ThreePhasePositionParams
 import com.restim.mobile.math.ThreePhasePositionTransformParams
 import com.restim.mobile.math.ThreePhaseTransform
 import com.restim.mobile.math.TemporalAxis
+import com.restim.mobile.proto.Capabilities
+import com.restim.mobile.proto.FirmwareVersion
+import com.restim.mobile.proto.ImuSensitivity
 import com.restim.mobile.sensor.SensorLive
 
 /** 设备模式：仅保留 FOC-Stim 的三相、四相与三相 A/B 测试。 */
@@ -197,6 +200,9 @@ data class UiSnapshot(
     val apiVolumePercent: Int,
     val inactivityVolumePercent: Int,
     val externalVolumePercent: Int,
+    val firmwareVersion: FirmwareVersion?,
+    val capabilities: Capabilities?,
+    val imuSensitivity: ImuSensitivity?,
     val details: DetailsData,
     val abIsA: Boolean,
     val transform: DisplayTransform,

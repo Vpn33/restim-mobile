@@ -199,4 +199,15 @@
     <string name="sensor_live_pressure_fmt">Pressure %.0f Pa</string>
     <string name="sensor_live_depletion_fmt">Arousal %.0f Pa · Output volume %.0f%%</string>
     <string name="sensor_suppressed_volume_fmt">After suppression %.1f%%</string>
+
+    <!-- Device info -->
+    <string name="device_info">Device Info</string>
+    <string name="imu_sensitivity_fmt">Acceleration: · Angular velocity:</string>
+    
+    <!-- Capability labels -->
+    <string name="cap_three_phase">3-phase mode</string>
+    <string name="cap_four_phase">4-phase mode</string>
+    <string name="cap_battery">Battery detection</string>
+    <string name="cap_device_volume">Device volume</string>
+    <string name="cap_lsm6dsox">LSM6DSOX sensor</string>
 </resources>

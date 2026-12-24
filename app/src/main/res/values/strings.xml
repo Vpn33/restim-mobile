@@ -199,4 +199,15 @@
     <string name="sensor_live_pressure_fmt">当前压力 %.0f Pa</string>
     <string name="sensor_live_depletion_fmt">兴奋 %.0f Pa · 输出音量 %.0f%%</string>
     <string name="sensor_suppressed_volume_fmt">抑制后变化 %.1f%%</string>
+
+    <!-- 设备信息 -->
+    <string name="device_info">设备信息</string>
+    <string name="imu_sensitivity_fmt">加速度：%.3f mg/LSB · 角速度：%.6f mdps/LSB</string>
+
+    <!-- 能力标签 -->
+    <string name="cap_three_phase">三相模式</string>
+    <string name="cap_four_phase">四相模式</string>
+    <string name="cap_battery">电量检测</string>
+    <string name="cap_device_volume">设备音量</string>
+    <string name="cap_lsm6dsox">LSM6DSOX 传感器</string>
 </resources>

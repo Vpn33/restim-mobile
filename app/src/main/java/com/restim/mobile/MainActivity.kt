@@ -302,22 +302,20 @@ class MainActivity : Activity() {
         patternCard.addView(velocityRow)
         liveContainer.addView(patternCard)
 
-        // 主音量
-        val volumeCard = makeCard(null)
+        // 主音量（仅在实时控制区显示，不在独立标签页中）
         volumeBar = VolumeBarView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dpPx(38f)
             )
             onMasterChanged = { v -> engine.update { engine.volume.setMasterVolumePercent(v) } }
         }
-        volumeCard.addView(volumeBar)
+        liveContainer.addView(volumeBar)
+
         volumeRow = SliderRow(
             this, getString(R.string.volume_percent), 0.0, 100.0, 0.1, 2, " %",
             engine.volume.masterVolumePercent,
             onChange = { v -> engine.update { engine.volume.setMasterVolumePercent(v) } },
         )
-        volumeCard.addView(volumeRow)
-        liveContainer.addView(volumeCard)
 
         // 设备统计
         statsPanel = DeviceStatsPanel(this).apply {
@@ -387,6 +385,7 @@ class MainActivity : Activity() {
                     pulsePanelBuilder?.setBurstGapEnabled(enabled)
                 })
                 newPanels.add(buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) })
+                newPanels.add(buildDetailsPanel(ctx, engine))
             }
             DeviceMode.AB_TEST -> {
                 newPanels.add(buildThreePhaseCalibrationPanel(ctx, engine))
@@ -395,7 +394,6 @@ class MainActivity : Activity() {
                     pulsePanelBuilder?.setBurstGapEnabled(enabled)
                 })
                 newPanels.add(buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) })
-                newPanels.add(buildDetailsPanel(ctx, engine))
             }
         }
         pulsePanelBuilder = pulseBuilder

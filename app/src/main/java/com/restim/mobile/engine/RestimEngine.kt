@@ -67,6 +67,14 @@ class RestimEngine(context: Context) {
     private var civetBattery: Int? = null
     private var civet: CivetBleSensor? = null
 
+    // 设备信息
+    @Volatile
+    private var firmwareVersion: com.restim.mobile.proto.FirmwareVersion? = null
+    @Volatile
+    private var capabilities: com.restim.mobile.proto.Capabilities? = null
+    @Volatile
+    private var imuSensitivity: com.restim.mobile.proto.ImuSensitivity? = null
+
     private val listeners = CopyOnWriteArrayList<EngineListener>()
 
     @Volatile
@@ -444,6 +452,28 @@ class RestimEngine(context: Context) {
             // 原版仅写入日志；此处保留空实现
         }
 
+        override fun onFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String) {
+            firmwareVersion = com.restim.mobile.proto.FirmwareVersion(major, minor, revision, branch)
+        }
+
+        override fun onCapabilities(threePhase: Boolean, fourPhase: Boolean, battery: Boolean, deviceVolume: Boolean, lsm6dsox: Boolean) {
+            capabilities = com.restim.mobile.proto.Capabilities(
+                threephase = threePhase,
+                fourphase = fourPhase,
+                battery = battery,
+                deviceVolume = deviceVolume,
+                maximumWaveformAmplitudeAmps = 0.2f, // 默认值
+                lsm6dsox = lsm6dsox,
+            )
+        }
+
+        override fun onImuSensitivity(accSensitivity: Float, gyrSensitivity: Float) {
+            imuSensitivity = com.restim.mobile.proto.ImuSensitivity(
+                accSensitivity = accSensitivity,
+                gyrSensitivity = gyrSensitivity,
+            )
+        }
+
         override fun onImuData(
             sampleRate: Double,
             accX: Double, accY: Double, accZ: Double,
@@ -672,6 +702,9 @@ class RestimEngine(context: Context) {
             apiVolumePercent = vol.apiPercent,
             inactivityVolumePercent = vol.inactivityPercent,
             externalVolumePercent = vol.externalPercent,
+            firmwareVersion = firmwareVersion,
+            capabilities = capabilities,
+            imuSensitivity = imuSensitivity,
             details = computeDetails(transform),
             abIsA = abIsA,
             transform = transform,

@@ -692,6 +692,7 @@ fun buildVolumePanel(
             )
             updateRampMessage(snapshot.masterVolumePercent)
         },
+        standalone = true,
     )
 }
 
@@ -699,14 +700,35 @@ fun buildVolumePanel(
 
 fun buildDetailsPanel(ctx: Context, engine: RestimEngine): Panel {
     val root = ctx.verticalLayout()
-    val card = ctx.makeCard(null)
+
+    // --- 设备信息卡片 ---
+    val deviceInfoCard = ctx.makeCard(null)
+    deviceInfoCard.addView(
+        ctx.textView(ctx.getString(R.string.device_info), 14f, true, 0xFF37474F.toInt()).apply {
+            setPadding(0, ctx.dpPx(6f), 0, 0)
+        }
+    )
+
+    val firmwareText = ctx.textView("", 12f, false, Palette.TEXT_DIM).apply {
+        setPadding(0, 0, 0, ctx.dpPx(4f))
+    }
+    deviceInfoCard.addView(firmwareText)
+
+    val capsText = ctx.textView("", 12f, false, Palette.TEXT_DIM)
+    deviceInfoCard.addView(capsText)
+
+    val imuText = ctx.textView("", 12f, false, Palette.TEXT_DIM)
+    deviceInfoCard.addView(imuText)
+
+    // --- 电极数据卡片 ---
+    val electrodeCard = ctx.makeCard(null)
 
     fun addRow(label: String): TextView {
         val row = ctx.horizontalLayout()
         row.addView(ctx.textView(label, 13f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val value = ctx.textView("", 13f, true, Palette.PRIMARY)
         row.addView(value)
-        card.addView(row)
+        electrodeCard.addView(row)
         return value
     }
 
@@ -719,7 +741,7 @@ fun buildDetailsPanel(ctx: Context, engine: RestimEngine): Panel {
     val r = addRow(ctx.getString(R.string.details_r))
     val theta = addRow(ctx.getString(R.string.details_theta))
 
-    card.addView(
+    electrodeCard.addView(
         ctx.textView(ctx.getString(R.string.details_electrode), 14f, true, 0xFF37474F.toInt()).apply {
             setPadding(0, ctx.dpPx(6f), 0, 0)
         }
@@ -727,12 +749,39 @@ fun buildDetailsPanel(ctx: Context, engine: RestimEngine): Panel {
     val neutral = addRow(ctx.getString(R.string.details_neutral))
     val left = addRow(ctx.getString(R.string.details_left))
     val right = addRow(ctx.getString(R.string.details_right))
-    root.addView(card)
+    root.addView(deviceInfoCard)
+    root.addView(electrodeCard)
 
     return Panel(
         ctx.getString(R.string.tab_details),
         root,
         onSnapshot = { snapshot ->
+            // 更新设备信息
+            snapshot.firmwareVersion?.let { fw: com.restim.mobile.proto.FirmwareVersion ->
+                firmwareText.text = "${fw.major}.${fw.minor}.${fw.revision} (${fw.branch})"
+            } ?: run {
+                firmwareText.text = ""
+            }
+
+            snapshot.capabilities?.let { caps: com.restim.mobile.proto.Capabilities ->
+                val parts = mutableListOf<String>()
+                if (caps.threephase) parts.add(ctx.getString(R.string.cap_three_phase))
+                if (caps.fourphase) parts.add(ctx.getString(R.string.cap_four_phase))
+                if (caps.battery) parts.add(ctx.getString(R.string.cap_battery))
+                if (caps.deviceVolume) parts.add(ctx.getString(R.string.cap_device_volume))
+                if (caps.lsm6dsox) parts.add(ctx.getString(R.string.cap_lsm6dsox))
+                capsText.text = parts.joinToString(", ")
+            }
+
+            snapshot.imuSensitivity?.let { imu: com.restim.mobile.proto.ImuSensitivity ->
+                val accStr = String.format(Locale.US, "%.3f", imu.accSensitivity.toDouble())
+                val gyrStr = String.format(Locale.US, "%.6f", imu.gyrSensitivity.toDouble())
+                imuText.text = "${ctx.getString(R.string.imu_sensitivity_fmt)} ${accStr} · ${gyrStr}"
+            } ?: run {
+                imuText.text = ""
+            }
+
+            // 更新电极数据
             val d = snapshot.details
             val ampFmt = ctx.getString(R.string.details_amp_fmt)
             val angleFmt = ctx.getString(R.string.details_angle_fmt)

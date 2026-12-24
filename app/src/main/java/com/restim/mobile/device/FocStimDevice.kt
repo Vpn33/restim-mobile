@@ -26,6 +26,12 @@ interface FocStimListener {
     fun onSkinResistance(a: ComplexNumber, b: ComplexNumber, c: ComplexNumber, d: ComplexNumber)
     fun onBattery(soc: Float)
     fun onDebug(message: String)
+    /** 设备固件版本更新 */
+    fun onFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String)
+    /** 设备能力更新 */
+    fun onCapabilities(threePhase: Boolean, fourPhase: Boolean, battery: Boolean, deviceVolume: Boolean, lsm6dsox: Boolean)
+    /** LSM6DSOX IMU 灵敏度（原始值，单位：mg/LSB 和 mdps/LSB） */
+    fun onImuSensitivity(accSensitivity: Float, gyrSensitivity: Float)
     /** LSM6DSOX 六轴数据（已按设备返回的灵敏度换算为 m/s² 与 rad/s）。 */
     fun onImuData(
         sampleRate: Double,
@@ -72,6 +78,14 @@ class FocStimDevice(
     private var gyrSensitivity = 0.0
     var updatesSent = 0
         private set
+
+    // 设备信息（用于 UI 显示）
+    @Volatile
+    private var firmwareVersionUi: com.restim.mobile.proto.FirmwareVersion? = null
+    @Volatile
+    private var capabilitiesUi: com.restim.mobile.proto.Capabilities? = null
+    @Volatile
+    private var imuSensitivityUi: com.restim.mobile.proto.ImuSensitivity? = null
 
     companion object {
         const val FOCSTIM_VERSION_MAJOR = 2
@@ -297,6 +311,7 @@ class FocStimDevice(
                 } else if (fw.branch != FOCSTIM_VERSION_BRANCH) {
                     fail("incompatible FOC-Stim firmware branch. Got '${fw.branch}' expected '$FOCSTIM_VERSION_BRANCH'")
                 } else if (fw.major == FOCSTIM_VERSION_MAJOR && fw.minor >= FOCSTIM_VERSION_MINIMUM_MINOR) {
+                    updateFirmwareVersion(fw.major, fw.minor, fw.revision, fw.branch)
                     getCapabilities()
                 } else {
                     fail(
@@ -319,10 +334,13 @@ class FocStimDevice(
                 val caps = resp.capabilities
                 if (caps == null) {
                     fail("capabilities response missing")
-                } else if (caps.lsm6dsox) {
-                    startLsm6dsox()
                 } else {
-                    startSignalGeneration()
+                    updateCapabilities(caps.threephase, caps.fourphase, caps.battery, caps.deviceVolume, caps.lsm6dsox)
+                    if (caps.lsm6dsox) {
+                        startLsm6dsox()
+                    } else {
+                        startSignalGeneration()
+                    }
                 }
             },
             onTimeout = { fail("timeout requesting capabilities") },
@@ -343,6 +361,7 @@ class FocStimDevice(
             onResult = { resp ->
                 // 与 proto_device.py 一致：mg/LSB -> m/s²，mdps/LSB -> rad/s
                 resp.imuStart?.let { s ->
+                    updateImuSensitivity(s.accSensitivity, s.gyrSensitivity)
                     accSensitivity = s.accSensitivity * 0.001 * 9.80
                     gyrSensitivity = s.gyrSensitivity * (1.0 / 360.0 / 1000.0) * (2.0 * Math.PI)
                 }
@@ -373,6 +392,31 @@ class FocStimDevice(
             },
             onTimeout = { fail("timeout starting signal") },
         )
+    }
+
+    /** 更新固件版本信息 */
+    private fun updateFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String) {
+        firmwareVersionUi = com.restim.mobile.proto.FirmwareVersion(major, minor, revision, branch)
+        handler.post { listener.onFirmwareVersion(major, minor, revision, branch) }
+    }
+
+    /** 更新设备能力信息 */
+    private fun updateCapabilities(threePhase: Boolean, fourPhase: Boolean, battery: Boolean, deviceVolume: Boolean, lsm6dsox: Boolean) {
+        capabilitiesUi = com.restim.mobile.proto.Capabilities(
+            threephase = threePhase,
+            fourphase = fourPhase,
+            battery = battery,
+            deviceVolume = deviceVolume,
+            maximumWaveformAmplitudeAmps = 0.2f, // 默认值
+            lsm6dsox = lsm6dsox,
+        )
+        handler.post { listener.onCapabilities(threePhase, fourPhase, battery, deviceVolume, lsm6dsox) }
+    }
+
+    /** 更新 IMU 灵敏度（原始值） */
+    private fun updateImuSensitivity(acc: Float, gyr: Float) {
+        imuSensitivityUi = com.restim.mobile.proto.ImuSensitivity(accSensitivity = acc, gyrSensitivity = gyr)
+        handler.post { listener.onImuSensitivity(acc, gyr) }
     }
 
     private fun transmitDirtyParams(interval: Int) {
