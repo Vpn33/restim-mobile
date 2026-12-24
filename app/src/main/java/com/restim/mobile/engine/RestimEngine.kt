@@ -1,0 +1,808 @@
+package com.restim.mobile.engine
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import com.restim.mobile.device.FocStimDevice
+import com.restim.mobile.device.FocStimListener
+import com.restim.mobile.math.Clock
+import com.restim.mobile.math.ComplexNumber
+import com.restim.mobile.math.ThreePhaseCoordinateTransform
+import com.restim.mobile.math.ThreePhaseCoordinateTransformMapToEdge
+import com.restim.mobile.math.ThreePhaseSignalGenerator
+import com.restim.mobile.math.asBool
+import com.restim.mobile.math.clip
+import com.restim.mobile.math.constrain4pAmplitudes
+import com.restim.mobile.math.norm2
+import com.restim.mobile.proto.OutputMode
+import com.restim.mobile.sensor.As5311Data
+import com.restim.mobile.sensor.CivetBleSensor
+import com.restim.mobile.sensor.ImuData
+import com.restim.mobile.sensor.PressureData
+import com.restim.mobile.sensor.PressureSource
+import com.restim.mobile.sensor.SensorManager
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.atan2
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/**
+ * Restim 移动端核心引擎：
+ * - 持有全部轴、音量控制、图案控制
+ * - 在独立 HandlerThread 上以 ~60Hz 运行图案更新、参数下发、音量控制、界面快照推送
+ * - 负责 FOC-Stim 连接生命周期与设置持久化
+ */
+class RestimEngine(context: Context) {
+    private val appContext: Context = context.applicationContext
+    val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val engineThread = HandlerThread("restim-engine").apply { start() }
+    private val engineHandler = Handler(engineThread.looper)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    val axes = EngineAxes()
+    var config: DeviceConfig
+        private set
+    @Volatile
+    var ip: String = ""
+        private set
+    @Volatile
+    var velocity: Double = 1.0
+        private set
+
+    val volume: VolumeController
+    val motion3: ThreePhaseMotion
+    val motion4: FourPhaseMotion
+    val sensors = SensorManager()
+
+    /** 压力传感器来源：PressureSource.DEVICE（FOC-Stim）或 PressureSource.CIVET（灵猫 BLE）。 */
+    @Volatile
+    var pressureSource: Int = PressureSource.DEVICE
+        private set
+
+    @Volatile
+    private var civetState: Int = CivetBleSensor.STATE_DISABLED
+    @Volatile
+    private var civetBattery: Int? = null
+    private var civet: CivetBleSensor? = null
+
+    private val listeners = CopyOnWriteArrayList<EngineListener>()
+
+    @Volatile
+    private var state: EngineState = EngineState.IDLE
+    @Volatile
+    private var errorDetail: String? = null
+    private var device: FocStimDevice? = null
+    private var algorithm: FocAlgorithm? = null
+    @Volatile
+    private var abIsA: Boolean = true
+
+    // 设备统计
+    private var deviceVolumePercent: Int? = null
+    private var batteryPercent: Int? = null
+    private var transformer = 0.0
+    private var transformerMax = 0.0
+    private var voltage = 0.0
+    private var voltageMax = 0.0
+    private var resistanceA = ComplexNumber(0.0, 0.0)
+    private var resistanceB = ComplexNumber(0.0, 0.0)
+    private var resistanceC = ComplexNumber(0.0, 0.0)
+    private var resistanceD = ComplexNumber(0.0, 0.0)
+
+    private var lastTick = Clock.now()
+    private var volumeAccum = 0.0
+    private var snapshotAccum = 0.0
+    private var saveToken = 0
+
+    private fun pf(key: String, def: Double): Double = prefs.getFloat(key, def.toFloat()).toDouble()
+    private fun pi(key: String, def: Int): Int = prefs.getInt(key, def)
+    private fun pb(key: String, def: Boolean): Boolean = prefs.getBoolean(key, def)
+
+    init {
+        // 读取设备配置
+        val mode = when (pi("device_mode", 0)) {
+            1 -> DeviceMode.FOUR_PHASE
+            2 -> DeviceMode.AB_TEST
+            else -> DeviceMode.THREE_PHASE
+        }
+        config = DeviceConfig(
+            mode = mode,
+            minFrequency = pf("device_config_min_freq", 500.0),
+            maxFrequency = pf("device_config_max_freq", 1000.0),
+            waveformAmplitudeAmps = pf("device_config_waveform_amplitude_amps", 0.120),
+        )
+        ip = prefs.getString("focstim_ip", "") ?: ""
+
+        // 脉冲设置
+        axes.carrierFrequency.set(pf("pulse_carrier_frequency", 700.0))
+        axes.pulseFrequency.set(pf("pulse_frequency", 70.0))
+        axes.pulseWidth.set(pf("pulse_width", 5.0))
+        axes.pulseIntervalRandom.set(pf("pulse_interval_random", 10.0) / 100.0)
+        axes.pulseRiseTime.set(pf("pulse_rise_time", 10.0))
+        // 与桌面 refresh_device_type -> set_safety_limits 一致：启动时将载波轴夹紧到安全范围
+        axes.carrierFrequency.set(
+            clip(axes.carrierFrequency.lastValue(), config.minFrequency, config.maxFrequency)
+        )
+
+        // 强度归一化设置
+        axes.tau.set(pf("tau_us", 355.0))
+        axes.enablePulseFreqAdjust.set(if (pb("pulse_frequency_calibration_enable", true)) 1.0 else 0.0)
+        axes.enableBurstGap.set(if (pb("burst_gap_enable", true)) 1.0 else 0.0)
+        // A/B 载波初始值同样夹紧到安全范围（对应 ABTestWidget.set_safety_limits）
+        axes.abACarrier.set(clip(axes.abACarrier.lastValue(), config.minFrequency, config.maxFrequency))
+        axes.abBCarrier.set(clip(axes.abBCarrier.lastValue(), config.minFrequency, config.maxFrequency))
+
+        // 三相校准
+        axes.calNeutral.add(pf("threephase_calibration_neutral", 0.0))
+        axes.calRight.add(pf("threephase_calibration_right", 0.0))
+        // 原版界面的中心衰减输入框保留 1 位小数，启动时会按 0.1% 取整后再写回轴
+        val centerReduction = Math.round(
+            com.restim.mobile.math.centerCalibToReduction(pf("threephase_calibration_center", -0.604)) * 10.0
+        ) / 10.0
+        axes.calCenter.add(com.restim.mobile.math.centerReductionToCalib(centerReduction))
+
+        // 三相位置变换
+        val transformGlobalEnabled = pb("threephase_transform_enabled", false)
+        val transformType = pi("threephase_transform_combobox_selection", 0)
+        axes.transformEnabled.set(if (transformGlobalEnabled && transformType == 0) 1.0 else 0.0)
+        axes.mapToEdgeEnabled.set(if (transformGlobalEnabled && transformType == 1) 1.0 else 0.0)
+        axes.transformRotation.set(pf("threephase_transform_rotate", 0.0))
+        axes.transformMirror.set(if (pb("threephase_transform_mirror", false)) 1.0 else 0.0)
+        axes.transformTop.set(pf("threephase_transform_limit_top", 1.0))
+        axes.transformBottom.set(pf("threephase_transform_limit_bottom", -1.0))
+        axes.transformLeft.set(pf("threephase_transform_limit_left", -1.0))
+        axes.transformRight.set(pf("threephase_transform_limit_right", 1.0))
+        axes.mapToEdgeStart.set(pf("threephase_map_to_edge_start", 0.0))
+        axes.mapToEdgeLength.set(pf("threephase_map_to_edge_length", 200.0))
+        axes.mapToEdgeInvert.set(if (pb("threephase_map_to_edge_invert", false)) 1.0 else 0.0)
+
+        // 四相校准（首次加载时与原版控件一致做最大值归一化）
+        val rawCal = doubleArrayOf(
+            pf("fourphase_calibration_a", 0.0),
+            pf("fourphase_calibration_b", 0.0),
+            pf("fourphase_calibration_c", 0.0),
+            pf("fourphase_calibration_d", 0.0),
+        )
+        val maxCal = rawCal.max()
+        axes.cal4A.set(rawCal[0] - maxCal)
+        axes.cal4B.set(rawCal[1] - maxCal)
+        axes.cal4C.set(rawCal[2] - maxCal)
+        axes.cal4D.set(rawCal[3] - maxCal)
+        axes.cal4CenterReduction.set(pf("fourphase_calibration_center_reduction", 0.07))
+
+        volume = VolumeController(
+            axes = axes,
+            initialMasterPercent = pf("volume_default_level", 10.0),
+            rampEnabled = false,
+            rampTargetPercent = pf("volume_ramp_target", 1.0) * 100.0,
+            rampRatePerMin = pf("volume_ramp_increment_rate", 1.0),
+            inactivityThreshold = pf("volume_inactivity_threshold", 2.0),
+            inactivityRampTime = pf("volume_inactivity_time", 3.0),
+            inactivityReducePercent = pf("volume_inactivity_volume", 0.0),
+            slowStartTime = pf("volume_slow_start_time", 1.0),
+        )
+        motion3 = ThreePhaseMotion(axes)
+        motion4 = FourPhaseMotion(axes)
+
+        loadSensors()
+    }
+
+    private fun loadSensors() {
+        // 传感器节点参数与启用状态（原版未持久化启用状态，这里一并保存便于移动端使用）
+        sensors.hipThrust.apply {
+            position = pf("sensor_imu_hipthrust_position", 0.020)
+            alpha = pf("sensor_imu_hipthrust_alpha", 0.2)
+            positionVolume = pf("sensor_imu_hipthrust_position_volume", 0.0)
+            velocity = pf("sensor_imu_hipthrust_velocity", 0.2)
+            velocityVolume = pf("sensor_imu_hipthrust_velocity_volume", 0.0)
+            enabled = pb("sensor_imu_hipthrust_enabled", false)
+        }
+        sensors.imuVelocity.apply {
+            threshold = pf("sensor_imu_velocity_threshold", 10.0)
+            range = pf("sensor_imu_velocity_range", 30.0)
+            volumeChange = pf("sensor_imu_velocity_volume", 5.0)
+            decay = pf("sensor_imu_velocity_decay", 0.5)
+            enabled = pb("sensor_imu_velocity_enabled", false)
+        }
+        sensors.as5311Absolute.apply {
+            threshold = pf("sensor_as5311_absolute_threshold", 0.006)
+            range = pf("sensor_as5311_absolute_range", 0.001)
+            volumeChange = pf("sensor_as5311_absolute_volume", -5.0)
+            decay = pf("sensor_as5311_absolute_decay", 4.0)
+            enabled = pb("sensor_as5311_absolute_enabled", false)
+        }
+        sensors.as5311HighPass.apply {
+            threshold = pf("sensor_as5311_highpass_threshold", 0.0001)
+            range = pf("sensor_as5311_highpass_range", 0.001)
+            volumeChange = pf("sensor_as5311_highpass_volume", 5.0)
+            absolute = pb("sensor_as5311_highpass_absolute", false)
+            enabled = pb("sensor_as5311_highpass_enabled", false)
+        }
+        sensors.as5311Velocity.apply {
+            threshold = pf("sensor_as5311_velocity_threshold", 0.006)
+            range = pf("sensor_as5311_velocity_range", 0.001)
+            volumeChange = pf("sensor_as5311_velocity_volume", 5.0)
+            decay = pf("sensor_as5311_velocity_decay", 0.5)
+            absolute = pb("sensor_as5311_velocity_absolute", false)
+            enabled = pb("sensor_as5311_velocity_enabled", false)
+        }
+        sensors.pressureAbsolute.apply {
+            threshold = pf("sensor_pressure_absolute_threshold", 100000.0)
+            range = pf("sensor_pressure_absolute_range", 10000.0)
+            volumeChange = pf("sensor_pressure_absolute_volume", 0.0)
+            enabled = pb("sensor_pressure_absolute_enabled", false)
+        }
+        sensors.pressureDepletion.apply {
+            arousalThreshold = pf("sensor_pressure_depletion_threshold", 1300.0)
+            rampTime = pf("sensor_pressure_depletion_ramp_time", 30.0)
+            startVolume = pf("sensor_pressure_depletion_start_volume", 70.0)
+            enabled = pb("sensor_pressure_depletion_enabled", false)
+        }
+        axes.sensorSuppression.add(pf("sensor_suppression", 0.0))
+        pressureSource = pi("sensor_pressure_source", PressureSource.DEVICE)
+    }
+
+    // ---------------- 监听与线程 ----------------
+
+    fun addListener(listener: EngineListener) {
+        listeners.addIfAbsent(listener)
+    }
+
+    fun removeListener(listener: EngineListener) {
+        listeners.remove(listener)
+    }
+
+    fun runOnEngine(block: () -> Unit) {
+        engineHandler.post(block)
+    }
+
+    /** 在引擎线程执行修改并延时保存设置。 */
+    fun update(block: () -> Unit) {
+        engineHandler.post {
+            block()
+            saveSoon()
+        }
+    }
+
+    fun requestSnapshotNow() {
+        engineHandler.post { publishSnapshot() }
+    }
+
+    /** 立刻触发一次配置变更回调（用于界面重建）。 */
+    fun notifyConfigChanged() {
+        mainHandler.post { for (l in listeners) l.onConfigChanged() }
+    }
+
+    // ---------------- 周期任务 ----------------
+
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            try {
+                tick()
+            } catch (_: Throwable) {
+                // 保证周期循环不中断
+            }
+            engineHandler.postDelayed(this, 16)
+        }
+    }
+
+    init {
+        engineHandler.post(tickRunnable)
+    }
+
+    private fun tick() {
+        val now = Clock.now()
+        var dt = now - lastTick
+        lastTick = now
+        if (dt < 0.0) dt = 0.0
+
+        if (config.mode == DeviceMode.FOUR_PHASE) {
+            motion4.update()
+        } else {
+            motion3.update()
+        }
+
+        volumeAccum += dt
+        if (volumeAccum >= 0.1) {
+            volume.timeout(volumeAccum)
+            volumeAccum = 0.0
+        }
+
+        device?.tick(now)
+
+        snapshotAccum += dt
+        if (snapshotAccum >= 0.033) {
+            snapshotAccum = 0.0
+            publishSnapshot()
+        }
+    }
+
+    // ---------------- 设备控制 ----------------
+
+    fun start() {
+        engineHandler.post {
+            if (state != EngineState.IDLE) return@post
+            val host = ip.trim()
+            if (host.isEmpty()) return@post
+            errorDetail = null
+            state = EngineState.CONNECTING
+            volume.setPlayState(true)
+            val algo = createAlgorithm()
+            algorithm = algo
+            val outputMode = if (config.mode == DeviceMode.FOUR_PHASE) {
+                OutputMode.OUTPUT_FOURPHASE_INDIVIDUAL_ELECTRODES
+            } else {
+                OutputMode.OUTPUT_THREEPHASE
+            }
+            val dev = FocStimDevice(
+                host = host,
+                port = 55533,
+                outputMode = outputMode,
+                handler = engineHandler,
+                paramsProvider = { algo.parameterDict() },
+                listener = deviceListener,
+            )
+            device = dev
+            dev.start()
+            publishSnapshot()
+        }
+    }
+
+    fun stop() {
+        engineHandler.post {
+            val dev = device
+            if (dev != null) {
+                dev.stop(null)
+            } else {
+                state = EngineState.IDLE
+                errorDetail = null
+                volume.setPlayState(false)
+                publishSnapshot()
+            }
+        }
+    }
+
+    fun applyConfig(newConfig: DeviceConfig, newIp: String) {
+        engineHandler.post {
+            device?.stop(null)
+            config = newConfig
+            ip = newIp
+            // 与原版 set_safety_limits + QDoubleSpinBox 范围限制一致：夹紧载波频率轴
+            axes.carrierFrequency.set(
+                clip(axes.carrierFrequency.lastValue(), newConfig.minFrequency, newConfig.maxFrequency)
+            )
+            axes.abACarrier.set(clip(axes.abACarrier.lastValue(), newConfig.minFrequency, newConfig.maxFrequency))
+            axes.abBCarrier.set(clip(axes.abBCarrier.lastValue(), newConfig.minFrequency, newConfig.maxFrequency))
+            resetStats()
+            saveAll()
+            mainHandler.post { for (l in listeners) l.onConfigChanged() }
+            publishSnapshot()
+        }
+    }
+
+    private fun createAlgorithm(): FocAlgorithm = when (config.mode) {
+        DeviceMode.THREE_PHASE -> ThreePhaseFocAlgorithm(axes, config, sensors)
+        DeviceMode.FOUR_PHASE -> FourPhaseFocAlgorithm(axes, config, sensors)
+        DeviceMode.AB_TEST -> ABTestFocAlgorithm(axes, config, { isA -> abIsA = isA }, sensors)
+    }
+
+    private fun resetStats() {
+        transformer = 0.0
+        transformerMax = 0.0
+        voltage = 0.0
+        voltageMax = 0.0
+        resistanceA = ComplexNumber(0.0, 0.0)
+        resistanceB = ComplexNumber(0.0, 0.0)
+        resistanceC = ComplexNumber(0.0, 0.0)
+        resistanceD = ComplexNumber(0.0, 0.0)
+    }
+
+    private val deviceListener = object : FocStimListener {
+        override fun onConnected() {
+            if (state == EngineState.CONNECTING) state = EngineState.STARTING
+        }
+
+        override fun onRunning() {
+            state = EngineState.RUNNING
+        }
+
+        override fun onStopped(reason: String?) {
+            state = EngineState.IDLE
+            errorDetail = reason
+            device = null
+            algorithm = null
+            volume.setPlayState(false)
+            publishSnapshot()
+        }
+
+        override fun onDeviceVolume(volume: Float) {
+            deviceVolumePercent = Math.round(volume * 100.0).toInt()
+        }
+
+        override fun onSignalStats(transformer: Float, voltage: Float) {
+            val t = transformer.toDouble()
+            val v = voltage.toDouble()
+            this@RestimEngine.transformer = t
+            this@RestimEngine.voltage = v
+            transformerMax = max(transformerMax, t)
+            voltageMax = max(voltageMax, v)
+        }
+
+        override fun onSkinResistance(a: ComplexNumber, b: ComplexNumber, c: ComplexNumber, d: ComplexNumber) {
+            resistanceA = a
+            resistanceB = b
+            resistanceC = c
+            resistanceD = d
+        }
+
+        override fun onBattery(soc: Float) {
+            batteryPercent = Math.round(soc * 100.0).toInt()
+        }
+
+        override fun onDebug(message: String) {
+            // 原版仅写入日志；此处保留空实现
+        }
+
+        override fun onImuData(
+            sampleRate: Double,
+            accX: Double, accY: Double, accZ: Double,
+            gyrX: Double, gyrY: Double, gyrZ: Double,
+        ) {
+            sensors.onImu(ImuData(sampleRate, accX, accY, accZ, gyrX, gyrY, gyrZ))
+        }
+
+        override fun onAs5311(x: Double) {
+            sensors.onAs5311(As5311Data(x))
+        }
+
+        override fun onPressure(pressure: Double) {
+            if (pressureSource == PressureSource.DEVICE) {
+                sensors.onPressure(PressureData(pressure))
+            }
+        }
+    }
+
+    // ---------------- 传感器设置与控制 ----------------
+
+    fun setSensorSuppression(percent: Double) {
+        engineHandler.post {
+            axes.sensorSuppression.add(clip(percent / 100.0, 0.0, 1.0))
+            saveSoon()
+        }
+    }
+
+    /** 切换压力传感器来源；选择灵猫时启动 BLE 连接（权限由界面层保证）。 */
+    fun setPressureSource(source: Int) {
+        engineHandler.post {
+            if (source == pressureSource) {
+                if (source == PressureSource.CIVET) startCivetInternal()
+                return@post
+            }
+            pressureSource = source
+            if (source == PressureSource.CIVET) {
+                startCivetInternal()
+            } else {
+                civet?.stop()
+            }
+            saveSoon()
+            publishSnapshot()
+        }
+    }
+
+    private fun startCivetInternal() {
+        val existing = civet
+        if (existing != null) {
+            existing.start()
+            return
+        }
+        civetState = CivetBleSensor.STATE_SCANNING
+        val sensor = CivetBleSensor(appContext, engineHandler, civetListener)
+        civet = sensor
+        sensor.start()
+        publishSnapshot()
+    }
+
+    private val civetListener = object : CivetBleSensor.Listener {
+        override fun onStateChanged(state: Int) {
+            civetState = state
+            if (state == CivetBleSensor.STATE_DISABLED) civetBattery = null
+            publishSnapshot()
+        }
+
+        override fun onPressure(pressurePa: Double, dt: Double) {
+            if (pressureSource == PressureSource.CIVET) {
+                sensors.onPressure(PressureData(pressurePa), dt)
+            }
+        }
+
+        override fun onBattery(percent: Int) {
+            civetBattery = percent
+            publishSnapshot()
+        }
+    }
+
+    // ---------------- 图案/触控交互 ----------------
+
+    fun selectPattern(index: Int) {
+        engineHandler.post {
+            if (config.mode == DeviceMode.FOUR_PHASE) {
+                motion4.setPatternIndex(index)
+            } else {
+                motion3.setPatternIndex(index)
+            }
+        }
+    }
+
+    fun setVelocity(v: Double) {
+        engineHandler.post {
+            velocity = clip(v, 0.0, 100.0)
+            motion3.applyVelocity(velocity)
+            motion4.applyVelocity(velocity)
+        }
+    }
+
+    fun touchThree(alphaIn: Double, betaIn: Double, pressed: Boolean) {
+        engineHandler.post {
+            var a = alphaIn
+            var b = betaIn
+            var n = norm2(a, b)
+            if (n >= 1.0) {
+                a /= n
+                b /= n
+            }
+            val transform = displayTransform().createTransform()
+            val inv = transform.applyInverse(a, b)
+            a = inv.first
+            b = inv.second
+            n = norm2(a, b)
+            if (n >= 1.0) {
+                a /= n
+                b /= n
+            }
+            motion3.mouseEvent(a, b, pressed)
+        }
+    }
+
+    fun touchFourAll(a: Double, b: Double, c: Double, d: Double) {
+        engineHandler.post { motion4.mouseEvent(a, b, c, d) }
+    }
+
+    /** 四相底部电极条触控；press=true 时先执行原版 refresh_boxes 行为。 */
+    fun touchFourElectrode(index: Int, value: Double, press: Boolean) {
+        engineHandler.post {
+            if (press) {
+                val last = motion4.lastDisplay
+                val constrained = constrain4pAmplitudes(last[0], last[1], last[2], last[3])
+                motion4.mouseEvent(constrained[0], constrained[1], constrained[2], constrained[3])
+            }
+            when (index) {
+                0 -> motion4.mouseEventE1(value)
+                1 -> motion4.mouseEventE2(value)
+                2 -> motion4.mouseEventE3(value)
+                3 -> motion4.mouseEventE4(value)
+            }
+        }
+    }
+
+    // ---------------- 界面快照 ----------------
+
+    private fun displayTransform(): DisplayTransform = DisplayTransform(
+        transformEnabled = axes.transformEnabled.asBool(),
+        rotation = axes.transformRotation.lastValue(),
+        mirror = axes.transformMirror.asBool(),
+        top = axes.transformTop.lastValue(),
+        bottom = axes.transformBottom.lastValue(),
+        left = axes.transformLeft.lastValue(),
+        right = axes.transformRight.lastValue(),
+        mapToEdgeEnabled = axes.mapToEdgeEnabled.asBool(),
+        mapToEdgeStart = axes.mapToEdgeStart.lastValue(),
+        mapToEdgeLength = axes.mapToEdgeLength.lastValue(),
+        mapToEdgeInvert = axes.mapToEdgeInvert.asBool(),
+    )
+
+    private fun computeDetails(transform: DisplayTransform): DetailsData {
+        var alpha = axes.alpha.lastValue()
+        var beta = axes.beta.lastValue()
+        if (transform.transformEnabled) {
+            val tr = ThreePhaseCoordinateTransform(
+                transform.rotation, transform.mirror,
+                transform.top, transform.bottom, transform.left, transform.right,
+            )
+            val p = tr.transform(alpha, beta)
+            alpha = p.first
+            beta = p.second
+            val norm = max(norm2(alpha, beta), 1.0)
+            alpha /= norm
+            beta /= norm
+        }
+        if (transform.mapToEdgeEnabled) {
+            val tr = ThreePhaseCoordinateTransformMapToEdge(
+                transform.mapToEdgeStart, transform.mapToEdgeLength, transform.mapToEdgeInvert
+            )
+            val p = tr.transform(alpha, beta)
+            alpha = p.first
+            beta = p.second
+            val norm = max(norm2(alpha, beta), 1.0)
+            alpha /= norm
+            beta /= norm
+        }
+        val channel = ThreePhaseSignalGenerator.channelAmplitude(alpha, beta)
+        val electrode = ThreePhaseSignalGenerator.electrodeAmplitude(alpha, beta)
+        return DetailsData(
+            leftAmp = channel[0],
+            rightAmp = channel[1],
+            centerAmp = channel[2],
+            phaseDeg = channel[3] / Math.PI * 180.0,
+            alpha = alpha,
+            beta = beta,
+            r = norm2(alpha, beta),
+            thetaDeg = atan2(beta, alpha) / Math.PI * 180.0,
+            neutral = electrode[0],
+            left = electrode[1],
+            right = electrode[2],
+        )
+    }
+
+    private fun publishSnapshot() {
+        val transform = displayTransform()
+        val vol = volume.display()
+        val isFour = config.mode == DeviceMode.FOUR_PHASE
+        val snapshot = UiSnapshot(
+            state = state,
+            playing = volume.playing,
+            errorDetail = errorDetail,
+            mode = config.mode,
+            deviceVolumePercent = deviceVolumePercent,
+            batteryPercent = batteryPercent,
+            transformer = transformer,
+            transformerMax = transformerMax,
+            voltage = voltage,
+            voltageMax = voltageMax,
+            resistanceA = resistanceA,
+            resistanceB = resistanceB,
+            resistanceC = resistanceC,
+            resistanceD = resistanceD,
+            displayAlpha = motion3.lastDisplayA,
+            displayBeta = motion3.lastDisplayB,
+            displayPath = if (isFour) emptyList() else motion3.pathSnapshot(),
+            intensities = motion4.lastDisplay.copyOf(),
+            masterVolumePercent = vol.masterPercent,
+            effectiveVolumePercent = vol.effectivePercent,
+            apiVolumePercent = vol.apiPercent,
+            inactivityVolumePercent = vol.inactivityPercent,
+            externalVolumePercent = vol.externalPercent,
+            details = computeDetails(transform),
+            abIsA = abIsA,
+            transform = transform,
+            sensorLive = sensors.live(clip(axes.sensorSuppression.lastValue(), 0.0, 1.0)),
+            pressureSource = pressureSource,
+            civetState = civetState,
+            civetBattery = civetBattery,
+        )
+        mainHandler.post {
+            for (l in listeners) l.onSnapshot(snapshot)
+        }
+    }
+
+    // ---------------- 设置持久化 ----------------
+
+    fun saveSoon() {
+        engineHandler.post {
+            saveToken++
+            val token = saveToken
+            engineHandler.postDelayed({
+                if (token == saveToken) saveAll()
+            }, 250)
+        }
+    }
+
+    private fun saveAll() {
+        val e = prefs.edit()
+        e.putString("focstim_ip", ip)
+        e.putInt("device_mode", config.mode.ordinal)
+        e.putFloat("device_config_min_freq", config.minFrequency.toFloat())
+        e.putFloat("device_config_max_freq", config.maxFrequency.toFloat())
+        e.putFloat("device_config_waveform_amplitude_amps", config.waveformAmplitudeAmps.toFloat())
+
+        e.putFloat("pulse_carrier_frequency", axes.carrierFrequency.lastValue().toFloat())
+        e.putFloat("pulse_frequency", axes.pulseFrequency.lastValue().toFloat())
+        e.putFloat("pulse_width", axes.pulseWidth.lastValue().toFloat())
+        e.putFloat("pulse_interval_random", (axes.pulseIntervalRandom.lastValue() * 100.0).toFloat())
+        e.putFloat("pulse_rise_time", axes.pulseRiseTime.lastValue().toFloat())
+
+        e.putFloat("volume_default_level", volume.masterVolumePercent.toFloat())
+        e.putFloat("volume_ramp_target", (volume.rampTargetPercent / 100.0).toFloat())
+        e.putFloat("volume_ramp_increment_rate", volume.rampRatePerMin.toFloat())
+        e.putFloat("volume_inactivity_time", volume.inactivityRampTime.toFloat())
+        e.putFloat("volume_inactivity_threshold", volume.inactivityThreshold.toFloat())
+        e.putFloat("volume_inactivity_volume", volume.inactivityReducePercent.toFloat())
+        e.putFloat("volume_slow_start_time", volume.slowStartTime.toFloat())
+        e.putFloat("tau_us", axes.tau.lastValue().toFloat())
+        e.putBoolean("pulse_frequency_calibration_enable", axes.enablePulseFreqAdjust.asBool())
+        e.putBoolean("burst_gap_enable", axes.enableBurstGap.asBool())
+
+        e.putFloat("threephase_calibration_neutral", axes.calNeutral.lastValue().toFloat())
+        e.putFloat("threephase_calibration_right", axes.calRight.lastValue().toFloat())
+        e.putFloat("threephase_calibration_center", axes.calCenter.lastValue().toFloat())
+
+        val scaleEnabled = axes.transformEnabled.asBool()
+        val edgeEnabled = axes.mapToEdgeEnabled.asBool()
+        e.putBoolean("threephase_transform_enabled", scaleEnabled || edgeEnabled)
+        e.putInt("threephase_transform_combobox_selection", if (edgeEnabled) 1 else 0)
+        e.putFloat("threephase_transform_rotate", axes.transformRotation.lastValue().toFloat())
+        e.putBoolean("threephase_transform_mirror", axes.transformMirror.asBool())
+        e.putFloat("threephase_transform_limit_top", axes.transformTop.lastValue().toFloat())
+        e.putFloat("threephase_transform_limit_bottom", axes.transformBottom.lastValue().toFloat())
+        e.putFloat("threephase_transform_limit_left", axes.transformLeft.lastValue().toFloat())
+        e.putFloat("threephase_transform_limit_right", axes.transformRight.lastValue().toFloat())
+        e.putFloat("threephase_map_to_edge_start", axes.mapToEdgeStart.lastValue().toFloat())
+        e.putFloat("threephase_map_to_edge_length", axes.mapToEdgeLength.lastValue().toFloat())
+        e.putBoolean("threephase_map_to_edge_invert", axes.mapToEdgeInvert.asBool())
+
+        e.putFloat("fourphase_calibration_a", axes.cal4A.lastValue().toFloat())
+        e.putFloat("fourphase_calibration_b", axes.cal4B.lastValue().toFloat())
+        e.putFloat("fourphase_calibration_c", axes.cal4C.lastValue().toFloat())
+        e.putFloat("fourphase_calibration_d", axes.cal4D.lastValue().toFloat())
+        e.putFloat("fourphase_calibration_center_reduction", axes.cal4CenterReduction.lastValue().toFloat())
+
+        // 传感器
+        e.putFloat("sensor_suppression", axes.sensorSuppression.lastValue().toFloat())
+        e.putInt("sensor_pressure_source", pressureSource)
+        sensors.hipThrust.apply {
+            e.putFloat("sensor_imu_hipthrust_position", position.toFloat())
+            e.putFloat("sensor_imu_hipthrust_alpha", alpha.toFloat())
+            e.putFloat("sensor_imu_hipthrust_position_volume", positionVolume.toFloat())
+            e.putFloat("sensor_imu_hipthrust_velocity", velocity.toFloat())
+            e.putFloat("sensor_imu_hipthrust_velocity_volume", velocityVolume.toFloat())
+            e.putBoolean("sensor_imu_hipthrust_enabled", enabled)
+        }
+        sensors.imuVelocity.apply {
+            e.putFloat("sensor_imu_velocity_threshold", threshold.toFloat())
+            e.putFloat("sensor_imu_velocity_range", range.toFloat())
+            e.putFloat("sensor_imu_velocity_volume", volumeChange.toFloat())
+            e.putFloat("sensor_imu_velocity_decay", decay.toFloat())
+            e.putBoolean("sensor_imu_velocity_enabled", enabled)
+        }
+        sensors.as5311Absolute.apply {
+            e.putFloat("sensor_as5311_absolute_threshold", threshold.toFloat())
+            e.putFloat("sensor_as5311_absolute_range", range.toFloat())
+            e.putFloat("sensor_as5311_absolute_volume", volumeChange.toFloat())
+            e.putFloat("sensor_as5311_absolute_decay", decay.toFloat())
+            e.putBoolean("sensor_as5311_absolute_enabled", enabled)
+        }
+        sensors.as5311HighPass.apply {
+            e.putFloat("sensor_as5311_highpass_threshold", threshold.toFloat())
+            e.putFloat("sensor_as5311_highpass_range", range.toFloat())
+            e.putFloat("sensor_as5311_highpass_volume", volumeChange.toFloat())
+            e.putBoolean("sensor_as5311_highpass_absolute", absolute)
+            e.putBoolean("sensor_as5311_highpass_enabled", enabled)
+        }
+        sensors.as5311Velocity.apply {
+            e.putFloat("sensor_as5311_velocity_threshold", threshold.toFloat())
+            e.putFloat("sensor_as5311_velocity_range", range.toFloat())
+            e.putFloat("sensor_as5311_velocity_volume", volumeChange.toFloat())
+            e.putFloat("sensor_as5311_velocity_decay", decay.toFloat())
+            e.putBoolean("sensor_as5311_velocity_absolute", absolute)
+            e.putBoolean("sensor_as5311_velocity_enabled", enabled)
+        }
+        sensors.pressureAbsolute.apply {
+            e.putFloat("sensor_pressure_absolute_threshold", threshold.toFloat())
+            e.putFloat("sensor_pressure_absolute_range", range.toFloat())
+            e.putFloat("sensor_pressure_absolute_volume", volumeChange.toFloat())
+            e.putBoolean("sensor_pressure_absolute_enabled", enabled)
+        }
+        sensors.pressureDepletion.apply {
+            e.putFloat("sensor_pressure_depletion_threshold", arousalThreshold.toFloat())
+            e.putFloat("sensor_pressure_depletion_ramp_time", rampTime.toFloat())
+            e.putFloat("sensor_pressure_depletion_start_volume", startVolume.toFloat())
+            e.putBoolean("sensor_pressure_depletion_enabled", enabled)
+        }
+
+        e.apply()
+    }
+
+    companion object {
+        const val PREFS_NAME = "restim_mobile"
+    }
+}

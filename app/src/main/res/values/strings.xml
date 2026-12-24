@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Restim</string>
+
+    <!-- 顶部状态与按钮 -->
+    <string name="settings">配置</string>
+    <string name="lang_switch">English</string>
+    <string name="start">开始</string>
+    <string name="stop">停止</string>
+    <string name="status_idle">未连接</string>
+    <string name="status_connecting">连接中…</string>
+    <string name="status_starting">正在启动设备…</string>
+    <string name="status_running">运行中</string>
+    <string name="status_error_fmt">错误：%s</string>
+    <string name="battery_fmt">电量 %d%%</string>
+    <string name="battery_none">电量 --%</string>
+    <string name="device_volume_fmt">设备音量 %d%%</string>
+    <string name="device_volume_none">设备音量 --%</string>
+    <string name="ip_empty">请先在配置中填写设备 IP 地址</string>
+
+    <!-- 相位图/图案/音量 -->
+    <string name="pattern_generator">图案生成器</string>
+    <string name="velocity">速度</string>
+    <string name="volume">音量</string>
+    <string name="volume_percent">音量 [%]</string>
+    <string name="effective_volume_fmt">有效音量：%1$d%%（主 %2$d%% · 脚本 %3$d%% · 静止 %4$d%% · 外部 %5$d%%）</string>
+    <string name="phase_label_a">A / 中性</string>
+    <string name="phase_label_left">左</string>
+    <string name="phase_label_right">右</string>
+
+    <!-- 设备统计 -->
+    <string name="device_usage">设备使用情况</string>
+    <string name="transformer_label">变压器：</string>
+    <string name="voltage_label">电压：</string>
+    <string name="usage_max_fmt">(最大 %.0f%%)</string>
+    <string name="skin_resistance">皮肤电阻 [Ω]</string>
+
+    <!-- 标签页 -->
+    <string name="tab_calib_3">三相</string>
+    <string name="tab_calib_4">四相</string>
+    <string name="tab_pulse">脉冲设置</string>
+    <string name="tab_volume">音量</string>
+    <string name="tab_details">详情</string>
+    <string name="tab_ab">A/B 测试</string>
+
+    <!-- 三相校准 -->
+    <string name="interface_label">界面</string>
+    <string name="interface_classic">经典</string>
+    <string name="interface_modern">现代</string>
+    <string name="calibration_title">校准</string>
+    <string name="neutral_power_db">中性电极功率 [dB]</string>
+    <string name="right_power_db">右电极功率 [dB]</string>
+    <string name="a_power_db">A 功率 [dB]</string>
+    <string name="b_power_db">B 功率 [dB]</string>
+    <string name="c_power_db">C 功率 [dB]</string>
+    <string name="d_power_db">D 功率 [dB]</string>
+    <string name="center_reduction_percent">中心衰减 [%]</string>
+    <string name="center_reduction_label">中心衰减</string>
+    <string name="reset">重置</string>
+    <string name="reset_defaults">恢复默认</string>
+    <string name="adjust_limits">调整范围</string>
+    <string name="enable">启用</string>
+    <string name="transform_type_scale">缩放</string>
+    <string name="transform_type_map_edge">映射到边缘</string>
+    <string name="rotation_deg">顶部旋转 [度]</string>
+    <string name="mirror">镜像</string>
+    <string name="limits_top_bottom">上下限</string>
+    <string name="limit_top">上限</string>
+    <string name="limit_bottom">下限</string>
+    <string name="limits_left_right">左右限</string>
+    <string name="limit_left">左限</string>
+    <string name="limit_right">右限</string>
+    <string name="arc_start_deg">圆弧起点 [度]</string>
+    <string name="arc_length_deg">圆弧长度 [度]</string>
+    <string name="invert_top_bottom">上下翻转</string>
+
+    <!-- 脉冲设置 -->
+    <string name="carrier_frequency_hz">载波频率 [Hz]</string>
+    <string name="pulse_frequency_hz">脉冲频率 [Hz]</string>
+    <string name="burst_gap_frequency_hz">爆发间隙频率 [Hz]</string>
+    <string name="pulse_width_cycles">脉冲宽度 [载波周期]</string>
+    <string name="pulse_interval_random_percent">脉冲间隔随机 [%]</string>
+    <string name="rise_time_cycles">上升时间 [载波周期]</string>
+    <string name="duty_cycle_label">占空比</string>
+    <string name="duty_info_fmt">通: %.1f ms / 断: %.1f ms / 占空比: %.0f%%</string>
+
+    <!-- 音量面板 -->
+    <string name="volume_ramp">音量渐变</string>
+    <string name="ramp_enable">启用渐变</string>
+    <string name="target_volume_percent">目标音量 [%]</string>
+    <string name="rate_percent_min">速率 [% / 分钟]</string>
+    <string name="per_min_suffix">/min</string>
+    <string name="ramp_message_minutes_fmt">距离目标还有：%s 分钟</string>
+    <string name="ramp_message_never">距离目标：永不</string>
+    <string name="lower_during_pauses">暂停时降低音量</string>
+    <string name="inactivity_threshold_s">静止判定阈值 [秒]</string>
+    <string name="ramp_time_s">渐变时间 [秒]</string>
+    <string name="reduce_volume_percent">降低音量 [%]</string>
+    <string name="slow_start">缓慢启动</string>
+    <string name="intensity_normalization">强度归一化</string>
+    <string name="nerve_time_constant_us">神经时间常数 [µs]</string>
+    <string name="normalize_pulse_frequency">按脉冲频率归一化强度</string>
+    <string name="use_burst_gap">用爆发间隙代替脉冲频率</string>
+    <string name="pulse_shape_title">脉冲形状</string>
+
+    <!-- 详情 -->
+    <string name="details_left_amp">左通道幅度</string>
+    <string name="details_right_amp">右通道幅度</string>
+    <string name="details_center_amp">中心幅度</string>
+    <string name="details_phase">相位差</string>
+    <string name="details_alpha">alpha</string>
+    <string name="details_beta">beta</string>
+    <string name="details_r">r</string>
+    <string name="details_theta">theta</string>
+    <string name="details_electrode">电极能量</string>
+    <string name="details_neutral">中性</string>
+    <string name="details_left">左</string>
+    <string name="details_right">右</string>
+    <string name="details_angle_fmt">%.0f°</string>
+    <string name="details_amp_fmt">%.2f</string>
+
+    <!-- A/B 测试 -->
+    <string name="ab_signal_a">A 信号</string>
+    <string name="ab_signal_b">B 信号</string>
+    <string name="ab_volume">音量 [%]</string>
+    <string name="ab_train_duration">脉冲串时长 [秒]</string>
+    <string name="ab_carrier_frequency">载波频率 [Hz]</string>
+    <string name="ab_pulse_frequency">脉冲频率 [Hz]</string>
+    <string name="ab_pulse_width">脉冲宽度 [载波周期]</string>
+    <string name="ab_pulse_random">脉冲间隔随机 [%]</string>
+    <string name="ab_rise_time">脉冲上升时间 [载波周期]</string>
+    <string name="ab_burst_gap_title">1 / 爆发间隙</string>
+    <string name="ab_burst_gap_fmt">%.1f Hz / %.1f ms</string>
+
+    <!-- 设备配置对话框 -->
+    <string name="device_config">设备配置</string>
+    <string name="ip_address">设备 IP 地址</string>
+    <string name="device_type">设备类型</string>
+    <string name="mode_three_phase">三相</string>
+    <string name="mode_four_phase">四相</string>
+    <string name="mode_ab_test">A/B 测试（三相）</string>
+    <string name="safety_min_freq">最低载波频率 [Hz]</string>
+    <string name="safety_max_freq">最高载波频率 [Hz]</string>
+    <string name="waveform_amplitude_ma">波形幅度 [mA]</string>
+    <string name="hint_min_freq">默认 500</string>
+    <string name="hint_max_freq">默认 1000</string>
+    <string name="hint_amplitude">默认 120</string>
+    <string name="save">保存</string>
+    <string name="cancel">取消</string>
+    <string name="invalid_ip">请输入设备 IP 地址</string>
+    <string name="invalid_freq">频率需满足 1 ≤ 最低 &lt; 最高 ≤ 2000</string>
+    <string name="invalid_amplitude">波形幅度需在 10–200 mA 之间</string>
+
+    <!-- 传感器 -->
+    <string name="tab_sensors">传感器设置</string>
+    <string name="sensors_title">传感器设置</string>
+    <string name="sensor_suppression">传感器抑制 [%]</string>
+    <string name="sensor_suppression_current_fmt">当前抑制：%d%%（数值越大，传感器对音量的削减越弱）</string>
+    <string name="pressure_source">压力传感器来源</string>
+    <string name="pressure_source_device">设备（FOC-Stim）</string>
+    <string name="pressure_source_civet">灵猫蓝牙传感器（Civet）</string>
+    <string name="civet_status_fmt">灵猫：%s</string>
+    <string name="civet_status_disabled">未启用</string>
+    <string name="civet_status_scanning">正在搜索设备…</string>
+    <string name="civet_status_connecting">正在连接…</string>
+    <string name="civet_status_connected">已连接</string>
+    <string name="civet_status_connected_battery_fmt">已连接 · 电量 %d%%</string>
+    <string name="civet_status_disconnected">已断开，正在重试…</string>
+    <string name="civet_status_not_found">未找到设备，正在重试…</string>
+    <string name="civet_status_bluetooth_off">蓝牙未开启</string>
+    <string name="civet_status_error">连接出错，正在重试…</string>
+    <string name="ble_permission_denied">需要蓝牙权限才能连接灵猫传感器</string>
+    <string name="sensor_imu_hipthrust">髋部推顶（IMU hip thrust）</string>
+    <string name="sensor_imu_velocity">抖动/旋转（IMU velocity）</string>
+    <string name="sensor_as5311_absolute">AS5311 绝对位置</string>
+    <string name="sensor_as5311_highpass">AS5311 高通滤波</string>
+    <string name="sensor_as5311_velocity">AS5311 速度</string>
+    <string name="sensor_pressure_absolute">压力绝对值</string>
+    <string name="sensor_pressure_depletion">压力消耗（Edging）</string>
+    <string name="sensor_group_movement">位移</string>
+    <string name="sensor_group_velocity">速度</string>
+    <string name="sensor_position_amplitude">位置幅度</string>
+    <string name="sensor_alpha_amplitude">位置→强度系数</string>
+    <string name="sensor_position_volume">位置→音量变化</string>
+    <string name="sensor_velocity_amplitude">速度幅度</string>
+    <string name="sensor_velocity_volume">速度→音量变化</string>
+    <string name="sensor_threshold">阈值</string>
+    <string name="sensor_threshold_range">阈值范围</string>
+    <string name="sensor_volume_change">音量变化</string>
+    <string name="sensor_decay">衰减时间</string>
+    <string name="sensor_absolute">取绝对值</string>
+    <string name="sensor_arousal_threshold">兴奋阈值</string>
+    <string name="sensor_ramp_time">爬升时间</string>
+    <string name="sensor_start_volume">起始音量</string>
+    <string name="sensor_live_position_fmt">位置 %.3f m · 速度 %.3f m/s</string>
+    <string name="sensor_live_gyro_fmt">当前角速度 %.1f deg/s</string>
+    <string name="sensor_live_position_fmt2">当前 %.4f m</string>
+    <string name="sensor_live_velocity_fmt">当前 %.4f m/s</string>
+    <string name="sensor_live_pressure_fmt">当前压力 %.0f Pa</string>
+    <string name="sensor_live_depletion_fmt">兴奋 %.0f Pa · 输出音量 %.0f%%</string>
+    <string name="sensor_suppressed_volume_fmt">抑制后变化 %.1f%%</string>
+</resources>

@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Restim</string>
+
+    <!-- Top bar -->
+    <string name="settings">Settings</string>
+    <string name="lang_switch">中文</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="status_idle">Not connected</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_starting">Starting device…</string>
+    <string name="status_running">Running</string>
+    <string name="status_error_fmt">Error: %s</string>
+    <string name="battery_fmt">Battery %d%%</string>
+    <string name="battery_none">Battery --%</string>
+    <string name="device_volume_fmt">Device volume %d%%</string>
+    <string name="device_volume_none">Device volume --%</string>
+    <string name="ip_empty">Please set the device IP address in Settings first</string>
+
+    <!-- Phase diagram / pattern / volume -->
+    <string name="pattern_generator">Pattern generator</string>
+    <string name="velocity">Velocity</string>
+    <string name="volume">Volume</string>
+    <string name="volume_percent">Volume [%]</string>
+    <string name="effective_volume_fmt">Effective volume: %1$d%% (master %2$d%% · script %3$d%% · inactivity %4$d%% · external %5$d%%)</string>
+    <string name="phase_label_a">A / neutral</string>
+    <string name="phase_label_left">left</string>
+    <string name="phase_label_right">right</string>
+
+    <!-- Device stats -->
+    <string name="device_usage">Device usage</string>
+    <string name="transformer_label">Transformer:</string>
+    <string name="voltage_label">Voltage:</string>
+    <string name="usage_max_fmt">(max %.0f%%)</string>
+    <string name="skin_resistance">Skin resistance [Ω]</string>
+
+    <!-- Tabs -->
+    <string name="tab_calib_3">3-phase</string>
+    <string name="tab_calib_4">4-phase</string>
+    <string name="tab_pulse">Pulse settings</string>
+    <string name="tab_volume">Volume</string>
+    <string name="tab_details">Details</string>
+    <string name="tab_ab">A/B testing</string>
+
+    <!-- 3-phase calibration -->
+    <string name="interface_label">Interface</string>
+    <string name="interface_classic">Classic</string>
+    <string name="interface_modern">Modern</string>
+    <string name="calibration_title">Calibration</string>
+    <string name="neutral_power_db">Neutral power [dB]</string>
+    <string name="right_power_db">Right power [dB]</string>
+    <string name="a_power_db">A power [dB]</string>
+    <string name="b_power_db">B power [dB]</string>
+    <string name="c_power_db">C power [dB]</string>
+    <string name="d_power_db">D power [dB]</string>
+    <string name="center_reduction_percent">Center reduction [%]</string>
+    <string name="center_reduction_label">Center reduction</string>
+    <string name="reset">Reset</string>
+    <string name="reset_defaults">Reset defaults</string>
+    <string name="adjust_limits">Adjust limits</string>
+    <string name="enable">Enable</string>
+    <string name="transform_type_scale">Scale</string>
+    <string name="transform_type_map_edge">Map to edge</string>
+    <string name="rotation_deg">Top rotation [degrees]</string>
+    <string name="mirror">Mirror</string>
+    <string name="limits_top_bottom">Limits top, bottom</string>
+    <string name="limit_top">Top</string>
+    <string name="limit_bottom">Bottom</string>
+    <string name="limits_left_right">Limits left, right</string>
+    <string name="limit_left">Left</string>
+    <string name="limit_right">Right</string>
+    <string name="arc_start_deg">Arc start [deg]</string>
+    <string name="arc_length_deg">Arc length [deg]</string>
+    <string name="invert_top_bottom">Invert top/bottom</string>
+
+    <!-- Pulse settings -->
+    <string name="carrier_frequency_hz">Carrier frequency [Hz]</string>
+    <string name="pulse_frequency_hz">Pulse frequency [Hz]</string>
+    <string name="burst_gap_frequency_hz">Burst gap frequency [Hz]</string>
+    <string name="pulse_width_cycles">Pulse width [carrier cycles]</string>
+    <string name="pulse_interval_random_percent">Pulse interval random [%]</string>
+    <string name="rise_time_cycles">Rise time [carrier cycles]</string>
+    <string name="duty_cycle_label">Duty cycle</string>
+    <string name="duty_info_fmt">On: %.1f ms / Off: %.1f ms / Duty: %.0f%%</string>
+
+    <!-- Volume panel -->
+    <string name="volume_ramp">Volume ramp</string>
+    <string name="ramp_enable">Enable ramp</string>
+    <string name="target_volume_percent">Target volume [%]</string>
+    <string name="rate_percent_min">Rate [% / min]</string>
+    <string name="per_min_suffix">/min</string>
+    <string name="ramp_message_minutes_fmt">Time until target: %s minutes</string>
+    <string name="ramp_message_never">Time until target: never</string>
+    <string name="lower_during_pauses">Lower volume during pauses</string>
+    <string name="inactivity_threshold_s">Inactivity threshold [seconds]</string>
+    <string name="ramp_time_s">Ramp time [seconds]</string>
+    <string name="reduce_volume_percent">Reduce volume by [%]</string>
+    <string name="slow_start">Slow start</string>
+    <string name="intensity_normalization">Intensity normalization</string>
+    <string name="nerve_time_constant_us">Nerve time constant [µs]</string>
+    <string name="normalize_pulse_frequency">Normalize intensity for pulse frequency</string>
+    <string name="use_burst_gap">Use burst gap instead of pulse frequency</string>
+    <string name="pulse_shape_title">Pulse shape</string>
+
+    <!-- Details -->
+    <string name="details_left_amp">Left amplitude</string>
+    <string name="details_right_amp">Right amplitude</string>
+    <string name="details_center_amp">Center amplitude</string>
+    <string name="details_phase">Phase</string>
+    <string name="details_alpha">alpha</string>
+    <string name="details_beta">beta</string>
+    <string name="details_r">r</string>
+    <string name="details_theta">theta</string>
+    <string name="details_electrode">Electrode energy</string>
+    <string name="details_neutral">Neutral</string>
+    <string name="details_left">Left</string>
+    <string name="details_right">Right</string>
+    <string name="details_angle_fmt">%.0f°</string>
+    <string name="details_amp_fmt">%.2f</string>
+
+    <!-- A/B testing -->
+    <string name="ab_signal_a">A signal</string>
+    <string name="ab_signal_b">B signal</string>
+    <string name="ab_volume">Volume [%]</string>
+    <string name="ab_train_duration">Pulse train duration [s]</string>
+    <string name="ab_carrier_frequency">Carrier frequency [Hz]</string>
+    <string name="ab_pulse_frequency">Pulse frequency [Hz]</string>
+    <string name="ab_pulse_width">Pulse width [carrier cycles]</string>
+    <string name="ab_pulse_random">Pulse interval random [%]</string>
+    <string name="ab_rise_time">Pulse rise time [carrier cycles]</string>
+    <string name="ab_burst_gap_title">1 / Burst gap</string>
+    <string name="ab_burst_gap_fmt">%.1f Hz / %.1f ms</string>
+
+    <!-- Device config dialog -->
+    <string name="device_config">Device configuration</string>
+    <string name="ip_address">Device IP address</string>
+    <string name="device_type">Device type</string>
+    <string name="mode_three_phase">Three-phase</string>
+    <string name="mode_four_phase">Four-phase</string>
+    <string name="mode_ab_test">A/B test (Three-phase)</string>
+    <string name="safety_min_freq">Minimum frequency [Hz]</string>
+    <string name="safety_max_freq">Maximum frequency [Hz]</string>
+    <string name="waveform_amplitude_ma">Waveform amplitude [mA]</string>
+    <string name="hint_min_freq">Default 500</string>
+    <string name="hint_max_freq">Default 1000</string>
+    <string name="hint_amplitude">Default 120</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="invalid_ip">Please enter the device IP address</string>
+    <string name="invalid_freq">Frequencies must satisfy 1 ≤ min &lt; max ≤ 2000</string>
+    <string name="invalid_amplitude">Waveform amplitude must be between 10 and 200 mA</string>
+
+    <!-- Sensors -->
+    <string name="tab_sensors">Sensor settings</string>
+    <string name="sensors_title">Sensor settings</string>
+    <string name="sensor_suppression">Sensor suppression [%]</string>
+    <string name="sensor_suppression_current_fmt">Current suppression: %d%% (higher values weaken the sensor volume reduction)</string>
+    <string name="pressure_source">Pressure sensor source</string>
+    <string name="pressure_source_device">Device (FOC-Stim)</string>
+    <string name="pressure_source_civet">Civet BLE sensor</string>
+    <string name="civet_status_fmt">Civet: %s</string>
+    <string name="civet_status_disabled">disabled</string>
+    <string name="civet_status_scanning">scanning for device…</string>
+    <string name="civet_status_connecting">connecting…</string>
+    <string name="civet_status_connected">connected</string>
+    <string name="civet_status_connected_battery_fmt">connected · battery %d%%</string>
+    <string name="civet_status_disconnected">disconnected, retrying…</string>
+    <string name="civet_status_not_found">device not found, retrying…</string>
+    <string name="civet_status_bluetooth_off">Bluetooth is off</string>
+    <string name="civet_status_error">connection error, retrying…</string>
+    <string name="ble_permission_denied">Bluetooth permission is required to connect the Civet sensor</string>
+    <string name="sensor_imu_hipthrust">Hip thrust (IMU hip thrust)</string>
+    <string name="sensor_imu_velocity">Shake/rotation (IMU velocity)</string>
+    <string name="sensor_as5311_absolute">AS5311 absolute</string>
+    <string name="sensor_as5311_highpass">AS5311 high pass</string>
+    <string name="sensor_as5311_velocity">AS5311 velocity</string>
+    <string name="sensor_pressure_absolute">Pressure absolute</string>
+    <string name="sensor_pressure_depletion">Pressure depletion (Edging)</string>
+    <string name="sensor_group_movement">Movement</string>
+    <string name="sensor_group_velocity">Velocity</string>
+    <string name="sensor_position_amplitude">Position amplitude</string>
+    <string name="sensor_alpha_amplitude">Position→alpha gain</string>
+    <string name="sensor_position_volume">Position→volume change</string>
+    <string name="sensor_velocity_amplitude">Velocity amplitude</string>
+    <string name="sensor_velocity_volume">Velocity→volume change</string>
+    <string name="sensor_threshold">Threshold</string>
+    <string name="sensor_threshold_range">Threshold range</string>
+    <string name="sensor_volume_change">Volume change</string>
+    <string name="sensor_decay">Decay time</string>
+    <string name="sensor_absolute">Absolute</string>
+    <string name="sensor_arousal_threshold">Arousal threshold</string>
+    <string name="sensor_ramp_time">Ramp time</string>
+    <string name="sensor_start_volume">Start volume</string>
+    <string name="sensor_live_position_fmt">Position %.3f m · Velocity %.3f m/s</string>
+    <string name="sensor_live_gyro_fmt">Angular speed %.1f deg/s</string>
+    <string name="sensor_live_position_fmt2">Current %.4f m</string>
+    <string name="sensor_live_velocity_fmt">Current %.4f m/s</string>
+    <string name="sensor_live_pressure_fmt">Pressure %.0f Pa</string>
+    <string name="sensor_live_depletion_fmt">Arousal %.0f Pa · Output volume %.0f%%</string>
+    <string name="sensor_suppressed_volume_fmt">After suppression %.1f%%</string>
+</resources>

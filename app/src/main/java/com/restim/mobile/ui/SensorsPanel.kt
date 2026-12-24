@@ -1,0 +1,400 @@
+package com.restim.mobile.ui
+
+import android.content.Context
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.TextView
+import com.restim.mobile.R
+import com.restim.mobile.engine.RestimEngine
+import com.restim.mobile.engine.UiSnapshot
+import com.restim.mobile.math.clip
+import com.restim.mobile.sensor.CivetBleSensor
+import com.restim.mobile.sensor.PressureSource
+import com.restim.mobile.sensor.SensorNode
+import java.util.Locale
+
+/** 传感器面板用的数字输入行（对应原版 pyqtgraph SpinBox）。 */
+class SensorNumberRow(
+    context: Context,
+    label: String,
+    initial: Double,
+    suffix: String,
+    onChange: (Double) -> Unit,
+) : LinearLayout(context) {
+    private val edit: EditText
+    var value: Double = initial
+        private set
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        setPadding(0, context.dpPx(2f), 0, context.dpPx(2f))
+        addView(context.textView(label, 13f), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        edit = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or
+                InputType.TYPE_NUMBER_FLAG_DECIMAL or
+                InputType.TYPE_NUMBER_FLAG_SIGNED
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setText(format(initial))
+            setSelection(text.length)
+            layoutParams = LayoutParams(context.dpPx(112f), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        addView(edit)
+        if (suffix.isNotEmpty()) {
+            addView(context.textView(suffix, 12f, false, Palette.TEXT_DIM).apply {
+                setPadding(context.dpPx(4f), 0, 0, 0)
+            })
+        }
+        edit.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val parsed = s?.toString()?.trim()?.toDoubleOrNull() ?: return
+                if (parsed != value) {
+                    value = parsed
+                    onChange(parsed)
+                }
+            }
+        })
+    }
+
+    companion object {
+        fun format(v: Double): String {
+            if (v == 0.0) return "0"
+            val text = String.format(Locale.US, "%.6f", v).trimEnd('0').trimEnd('.')
+            return if (text == "-0") "0" else text
+        }
+    }
+}
+
+/**
+ * 传感器标签页：移植原版 Sensors 页面（IMU / AS5311 / Pressure），
+ * 并增加压力来源选择（FOC-Stim 设备或灵猫 Civet BLE 传感器）与传感器抑制。
+ */
+fun buildSensorsPanel(
+    ctx: Context,
+    engine: RestimEngine,
+    onSelectPressureSource: (Int) -> Unit,
+): Panel {
+    val root = ctx.verticalLayout()
+    val sensors = engine.sensors
+    val updaters = ArrayList<(UiSnapshot) -> Unit>()
+
+    // ---------------- 全局：抑制 + 压力来源 ----------------
+    val globalCard = ctx.makeCard(ctx.getString(R.string.sensors_title))
+
+    val suppressionRow = SliderRow(
+        ctx,
+        ctx.getString(R.string.sensor_suppression),
+        0.0, 100.0, 1.0, 0, " %",
+        engine.axes.sensorSuppression.lastValue() * 100.0,
+        onChange = { v -> engine.setSensorSuppression(v) },
+    )
+    globalCard.addView(suppressionRow)
+    val suppressionInfo = ctx.textView("", 12f, false, Palette.TEXT_DIM).apply {
+        setPadding(0, 0, 0, ctx.dpPx(4f))
+    }
+    globalCard.addView(suppressionInfo)
+    updaters.add { snap ->
+        suppressionInfo.text = ctx.getString(
+            R.string.sensor_suppression_current_fmt,
+            (snap.sensorLive.suppression * 100.0 + 0.5).toInt(),
+        )
+    }
+
+    globalCard.addView(ctx.textView(ctx.getString(R.string.pressure_source), 13f, true).apply {
+        setPadding(0, ctx.dpPx(6f), 0, ctx.dpPx(2f))
+    })
+    val rbDevice = RadioButton(ctx).apply {
+        id = View.generateViewId()
+        text = ctx.getString(R.string.pressure_source_device)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextColor(Palette.TEXT)
+    }
+    val rbCivet = RadioButton(ctx).apply {
+        id = View.generateViewId()
+        text = ctx.getString(R.string.pressure_source_civet)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setTextColor(Palette.TEXT)
+    }
+    val sourceGroup = RadioGroup(ctx).apply {
+        orientation = RadioGroup.VERTICAL
+        addView(rbDevice)
+        addView(rbCivet)
+    }
+    globalCard.addView(sourceGroup)
+    val civetStatus = ctx.textView("", 12f, false, Palette.PRIMARY).apply {
+        setPadding(0, ctx.dpPx(2f), 0, 0)
+    }
+    globalCard.addView(civetStatus)
+
+    var suppressSourceCallback = false
+    sourceGroup.setOnCheckedChangeListener { _, checkedId ->
+        if (suppressSourceCallback) return@setOnCheckedChangeListener
+        val target = if (checkedId == rbCivet.id) PressureSource.CIVET else PressureSource.DEVICE
+        onSelectPressureSource(target)
+    }
+    updaters.add { snap ->
+        suppressSourceCallback = true
+        if (snap.pressureSource == PressureSource.CIVET) rbCivet.isChecked = true else rbDevice.isChecked = true
+        suppressSourceCallback = false
+
+        val stateText = when (snap.civetState) {
+            CivetBleSensor.STATE_DISABLED -> ctx.getString(R.string.civet_status_disabled)
+            CivetBleSensor.STATE_SCANNING -> ctx.getString(R.string.civet_status_scanning)
+            CivetBleSensor.STATE_CONNECTING -> ctx.getString(R.string.civet_status_connecting)
+            CivetBleSensor.STATE_CONNECTED -> snap.civetBattery?.let {
+                ctx.getString(R.string.civet_status_connected_battery_fmt, it)
+            } ?: ctx.getString(R.string.civet_status_connected)
+            CivetBleSensor.STATE_DISCONNECTED -> ctx.getString(R.string.civet_status_disconnected)
+            CivetBleSensor.STATE_NOT_FOUND -> ctx.getString(R.string.civet_status_not_found)
+            CivetBleSensor.STATE_BLUETOOTH_OFF -> ctx.getString(R.string.civet_status_bluetooth_off)
+            else -> ctx.getString(R.string.civet_status_error)
+        }
+        civetStatus.text = ctx.getString(R.string.civet_status_fmt, stateText)
+    }
+    root.addView(globalCard)
+
+    // ---------------- 节点卡片 ----------------
+    fun sectionLabel(text: String): TextView =
+        ctx.textView(text, 12f, true, Palette.TEXT_DIM).apply {
+            setPadding(0, ctx.dpPx(4f), 0, 0)
+        }
+
+    fun suppressedNote(volumeChange: Double, snap: UiSnapshot): String {
+        val suppressed = volumeChange * (1.0 - snap.sensorLive.suppression)
+        return ctx.getString(R.string.sensor_suppressed_volume_fmt, suppressed)
+    }
+
+    fun nodeCard(
+        node: SensorNode,
+        title: String,
+        live: (UiSnapshot) -> String,
+        fill: (LinearLayout) -> Unit,
+    ) {
+        val card = ctx.makeCard(null)
+        val check = CheckBox(ctx).apply {
+            text = title
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(Palette.TEXT)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            isChecked = node.enabled
+            setOnCheckedChangeListener { _, checked -> engine.update { node.enabled = checked } }
+        }
+        card.addView(check)
+        val liveView = ctx.textView("", 12f, false, Palette.PRIMARY).apply {
+            setPadding(0, 0, 0, ctx.dpPx(2f))
+        }
+        card.addView(liveView)
+        fill(card)
+        updaters.add { snap -> liveView.text = live(snap) }
+        root.addView(card)
+    }
+
+    fun addNumber(
+        card: LinearLayout,
+        labelRes: Int,
+        suffix: String,
+        initial: Double,
+        onChange: (Double) -> Unit,
+    ) {
+        card.addView(SensorNumberRow(ctx, ctx.getString(labelRes), initial, suffix) { v -> onChange(v) })
+    }
+
+    // 1. IMU hip thrust
+    nodeCard(
+        sensors.hipThrust,
+        ctx.getString(R.string.sensor_imu_hipthrust),
+        live = { snap ->
+            ctx.getString(R.string.sensor_live_position_fmt, snap.sensorLive.imuPosition, snap.sensorLive.imuVelocity)
+        },
+        fill = { card ->
+            val node = sensors.hipThrust
+            card.addView(sectionLabel(ctx.getString(R.string.sensor_group_movement)))
+            addNumber(card, R.string.sensor_position_amplitude, "m", node.position) { v ->
+                engine.update { node.position = v.coerceAtLeast(0.0) }
+            }
+            addNumber(card, R.string.sensor_alpha_amplitude, "", node.alpha) { v ->
+                engine.update { node.alpha = v }
+            }
+            addNumber(card, R.string.sensor_position_volume, "%", node.positionVolume) { v ->
+                engine.update { node.positionVolume = clip(v, -100.0, 100.0) }
+            }
+            card.addView(sectionLabel(ctx.getString(R.string.sensor_group_velocity)))
+            addNumber(card, R.string.sensor_velocity_amplitude, "m/s", node.velocity) { v ->
+                engine.update { node.velocity = v.coerceAtLeast(0.0) }
+            }
+            addNumber(card, R.string.sensor_velocity_volume, "%", node.velocityVolume) { v ->
+                engine.update { node.velocityVolume = clip(v, -100.0, 100.0) }
+            }
+        },
+    )
+
+    // 2. IMU velocity
+    nodeCard(
+        sensors.imuVelocity,
+        ctx.getString(R.string.sensor_imu_velocity),
+        live = { snap ->
+            ctx.getString(R.string.sensor_live_gyro_fmt, snap.sensorLive.imuGyroDps) +
+                " · " + suppressedNote(sensors.imuVelocity.volumeChange, snap)
+        },
+        fill = { card ->
+            val node = sensors.imuVelocity
+            addNumber(card, R.string.sensor_threshold, "deg/s", node.threshold) { v ->
+                engine.update { node.threshold = v }
+            }
+            addNumber(card, R.string.sensor_threshold_range, "deg/s", node.range) { v ->
+                engine.update { node.range = v.coerceAtLeast(0.0) }
+            }
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+                engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
+            }
+            addNumber(card, R.string.sensor_decay, "s", node.decay) { v ->
+                engine.update { node.decay = v.coerceAtLeast(0.0) }
+            }
+        },
+    )
+
+    // 3. AS5311 absolute
+    nodeCard(
+        sensors.as5311Absolute,
+        ctx.getString(R.string.sensor_as5311_absolute),
+        live = { snap ->
+            ctx.getString(R.string.sensor_live_position_fmt2, snap.sensorLive.as5311Position) +
+                " · " + suppressedNote(sensors.as5311Absolute.volumeChange, snap)
+        },
+        fill = { card ->
+            val node = sensors.as5311Absolute
+            addNumber(card, R.string.sensor_threshold, "m", node.threshold) { v ->
+                engine.update { node.threshold = v }
+            }
+            addNumber(card, R.string.sensor_threshold_range, "m", node.range) { v ->
+                engine.update { node.range = v.coerceAtLeast(0.0) }
+            }
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+                engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
+            }
+            addNumber(card, R.string.sensor_decay, "s", node.decay) { v ->
+                engine.update { node.decay = v.coerceAtLeast(0.0) }
+            }
+        },
+    )
+
+    // 4. AS5311 high pass
+    nodeCard(
+        sensors.as5311HighPass,
+        ctx.getString(R.string.sensor_as5311_highpass),
+        live = { snap ->
+            ctx.getString(R.string.sensor_live_position_fmt2, snap.sensorLive.as5311HighPass) +
+                " · " + suppressedNote(sensors.as5311HighPass.volumeChange, snap)
+        },
+        fill = { card ->
+            val node = sensors.as5311HighPass
+            addNumber(card, R.string.sensor_threshold, "m", node.threshold) { v ->
+                engine.update { node.threshold = v }
+            }
+            addNumber(card, R.string.sensor_threshold_range, "m", node.range) { v ->
+                engine.update { node.range = v.coerceAtLeast(0.0) }
+            }
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+                engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
+            }
+            card.addView(CheckRow(ctx, ctx.getString(R.string.sensor_absolute), node.absolute) { checked ->
+                engine.update { node.absolute = checked }
+            })
+        },
+    )
+
+    // 5. AS5311 velocity
+    nodeCard(
+        sensors.as5311Velocity,
+        ctx.getString(R.string.sensor_as5311_velocity),
+        live = { snap ->
+            ctx.getString(R.string.sensor_live_velocity_fmt, snap.sensorLive.as5311Velocity) +
+                " · " + suppressedNote(sensors.as5311Velocity.volumeChange, snap)
+        },
+        fill = { card ->
+            val node = sensors.as5311Velocity
+            addNumber(card, R.string.sensor_threshold, "m/s", node.threshold) { v ->
+                engine.update { node.threshold = v }
+            }
+            addNumber(card, R.string.sensor_threshold_range, "m/s", node.range) { v ->
+                engine.update { node.range = v.coerceAtLeast(0.0) }
+            }
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+                engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
+            }
+            addNumber(card, R.string.sensor_decay, "s", node.decay) { v ->
+                engine.update { node.decay = v.coerceAtLeast(0.0) }
+            }
+            card.addView(CheckRow(ctx, ctx.getString(R.string.sensor_absolute), node.absolute) { checked ->
+                engine.update { node.absolute = checked }
+            })
+        },
+    )
+
+    // 6. Pressure absolute
+    nodeCard(
+        sensors.pressureAbsolute,
+        ctx.getString(R.string.sensor_pressure_absolute),
+        live = { snap ->
+            ctx.getString(R.string.sensor_live_pressure_fmt, snap.sensorLive.pressurePa) +
+                " · " + suppressedNote(sensors.pressureAbsolute.volumeChange, snap)
+        },
+        fill = { card ->
+            val node = sensors.pressureAbsolute
+            addNumber(card, R.string.sensor_threshold, "Pa", node.threshold) { v ->
+                engine.update { node.threshold = v }
+            }
+            addNumber(card, R.string.sensor_threshold_range, "Pa", node.range) { v ->
+                engine.update { node.range = v.coerceAtLeast(0.0) }
+            }
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+                engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
+            }
+        },
+    )
+
+    // 7. Pressure depletion
+    nodeCard(
+        sensors.pressureDepletion,
+        ctx.getString(R.string.sensor_pressure_depletion),
+        live = { snap ->
+            ctx.getString(
+                R.string.sensor_live_depletion_fmt,
+                snap.sensorLive.eomArousalPa,
+                snap.sensorLive.eomSpeedPercent,
+            )
+        },
+        fill = { card ->
+            val node = sensors.pressureDepletion
+            addNumber(card, R.string.sensor_arousal_threshold, "Pa", node.arousalThreshold) { v ->
+                engine.update { node.arousalThreshold = v.coerceAtLeast(1.0) }
+            }
+            addNumber(card, R.string.sensor_ramp_time, "s", node.rampTime) { v ->
+                engine.update { node.rampTime = v.coerceIn(1.0, 10000.0) }
+            }
+            addNumber(card, R.string.sensor_start_volume, "%", node.startVolume) { v ->
+                engine.update { node.startVolume = v.coerceIn(0.0, 100.0) }
+            }
+        },
+    )
+
+    return Panel(
+        ctx.getString(R.string.tab_sensors),
+        root,
+        onSnapshot = { snap -> for (u in updaters) u(snap) },
+        standalone = true,
+    )
+}

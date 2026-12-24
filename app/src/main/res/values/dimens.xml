@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="ic_launcher_radius">42dp</dimen>
+    <dimen name="ic_launcher_small_radius">18dp</dimen>
+    <dimen name="ic_launcher_inner_radius">16dp</dimen>
+    <dimen name="ic_launcher_stroke_width">6dp</dimen>
+</resources>
