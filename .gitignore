@@ -12,3 +12,5 @@ local.properties
 /restim-master/
 /app/build/
 .kotlin/
+.screenshots/
+__pycache__/
