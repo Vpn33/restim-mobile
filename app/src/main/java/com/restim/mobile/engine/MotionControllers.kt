@@ -7,6 +7,128 @@ import com.restim.mobile.pattern.MousePattern4
 import com.restim.mobile.pattern.ThreePhasePattern
 import com.restim.mobile.pattern.createFourPhasePatterns
 import com.restim.mobile.pattern.createThreePhasePatterns
+import java.util.Random
+
+/** 图案播放类型：固定当前图案、列表循环、随机。 */
+object PatternPlayMode {
+    const val FIXED = 0
+    const val LIST_LOOP = 1
+    const val RANDOM = 2
+}
+
+/** 播放时间类型：固定单一时间、随机时间范围。 */
+object PatternDurationType {
+    const val FIXED = 0
+    const val RANDOM = 1
+}
+
+/**
+ * 图案自动切换调度器（三相/四相共用）：
+ * - FIXED：始终使用下拉框当前选择的图案，不自动切换
+ * - LIST_LOOP：按播放时间依次循环图案列表
+ * - RANDOM：按播放时间从图案列表中随机选择
+ * 自动切换只使用索引 1 之后的图案，不包含索引 0 的鼠标/触控交互图案。
+ */
+class PatternPlaybackScheduler(private val patternCount: Int) {
+    var playMode: Int = PatternPlayMode.FIXED
+        private set
+    var durationType: Int = PatternDurationType.FIXED
+        private set
+    var fixedDurationSeconds: Double = 30.0
+        private set
+    var minDurationSeconds: Double = 10.0
+        private set
+    var maxDurationSeconds: Double = 60.0
+        private set
+
+    var currentIndex: Int = 0
+        private set
+
+    private var remaining = 0.0
+    private val rng = Random()
+
+    init {
+        remaining = nextDuration()
+    }
+
+    fun configure(
+        playMode: Int,
+        durationType: Int,
+        fixedSeconds: Double,
+        minSeconds: Double,
+        maxSeconds: Double,
+    ) {
+        val modeChanged = this.playMode != playMode
+        val durationChanged = this.durationType != durationType ||
+            this.fixedDurationSeconds != fixedSeconds ||
+            this.minDurationSeconds != minSeconds ||
+            this.maxDurationSeconds != maxSeconds
+        this.playMode = playMode
+        this.durationType = durationType
+        this.fixedDurationSeconds = fixedSeconds.coerceIn(1.0, 3600.0)
+        var mn = minSeconds.coerceIn(1.0, 3600.0)
+        var mx = maxSeconds.coerceIn(1.0, 3600.0)
+        if (mn > mx) {
+            val t = mn
+            mn = mx
+            mx = t
+        }
+        this.minDurationSeconds = mn
+        this.maxDurationSeconds = mx
+        if (modeChanged || durationChanged) {
+            // 切换到自动模式时，若当前是鼠标图案则从图案列表第一个开始
+            if (this.playMode != PatternPlayMode.FIXED && currentIndex == 0 && patternCount > 1) {
+                currentIndex = 1
+            }
+            remaining = nextDuration()
+        }
+    }
+
+    /** 手动选择图案（下拉框）：更新当前图案并重置计时。 */
+    fun select(index: Int) {
+        if (index !in 0 until patternCount) return
+        currentIndex = index
+        remaining = nextDuration()
+    }
+
+    /** 每帧调用；返回需要切换到的图案索引，null 表示保持当前图案。 */
+    fun tick(dt: Double): Int? {
+        if (playMode == PatternPlayMode.FIXED) return null
+        if (patternCount <= 1) return null
+        if (dt <= 0.0) return null
+        remaining -= dt
+        if (remaining > 0.0) return null
+        val next = when (playMode) {
+            PatternPlayMode.LIST_LOOP -> {
+                if (currentIndex < 1 || currentIndex >= patternCount - 1) 1 else currentIndex + 1
+            }
+            PatternPlayMode.RANDOM -> randomNext()
+            else -> return null
+        }
+        currentIndex = next
+        remaining = nextDuration()
+        return next
+    }
+
+    private fun randomNext(): Int {
+        val size = patternCount - 1
+        if (size <= 1) return 1
+        val currentOffset = (currentIndex - 1).coerceIn(0, size - 1)
+        var pick = rng.nextInt(size - 1)
+        if (pick >= currentOffset) pick++
+        return 1 + pick
+    }
+
+    private fun nextDuration(): Double {
+        return if (durationType == PatternDurationType.RANDOM && maxDurationSeconds > minDurationSeconds) {
+            minDurationSeconds + rng.nextDouble() * (maxDurationSeconds - minDurationSeconds)
+        } else if (durationType == PatternDurationType.RANDOM) {
+            minDurationSeconds
+        } else {
+            fixedDurationSeconds
+        }
+    }
+}
 
 /**
  * 三相图案运动控制器（原版 ThreephaseMotionGenerator 的移植，去掉 funscript/T-Code 部分）。
@@ -25,9 +147,38 @@ class ThreePhaseMotion(private val axes: EngineAxes) {
         private set
     private var pathVersionSeen = -1
     private var cachedPath: List<DoubleArray> = emptyList()
+    private val playback = PatternPlaybackScheduler(patterns.size)
+
+    /** 当前图案在列表中的索引（与下拉框同步）。 */
+    val patternIndex: Int get() = playback.currentIndex
+
+    fun configurePlayback(
+        playMode: Int,
+        durationType: Int,
+        fixedSeconds: Double,
+        minSeconds: Double,
+        maxSeconds: Double,
+    ) {
+        val before = playback.currentIndex
+        playback.configure(playMode, durationType, fixedSeconds, minSeconds, maxSeconds)
+        if (playback.currentIndex != before) {
+            patterns.getOrNull(playback.currentIndex)?.let { applyPattern(it) }
+        }
+    }
+
+    /** 按播放时间自动切换图案；仅设备运行中调用。 */
+    fun tickPlayback(dt: Double) {
+        val next = playback.tick(dt) ?: return
+        patterns.getOrNull(next)?.let { applyPattern(it) }
+    }
 
     fun setPatternIndex(index: Int) {
         val p = patterns.getOrNull(index) ?: return
+        playback.select(index)
+        applyPattern(p)
+    }
+
+    private fun applyPattern(p: ThreePhasePattern) {
         if (p === mousePattern) {
             currentPattern = mousePattern
         } else {
@@ -109,9 +260,34 @@ class FourPhaseMotion(private val axes: EngineAxes) {
     var lastUpdateTime: Double = Clock.now()
     var lastDisplay: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
         private set
+    private val playback = PatternPlaybackScheduler(patterns.size)
+
+    /** 当前图案在列表中的索引（与下拉框同步）。 */
+    val patternIndex: Int get() = playback.currentIndex
+
+    fun configurePlayback(
+        playMode: Int,
+        durationType: Int,
+        fixedSeconds: Double,
+        minSeconds: Double,
+        maxSeconds: Double,
+    ) {
+        val before = playback.currentIndex
+        playback.configure(playMode, durationType, fixedSeconds, minSeconds, maxSeconds)
+        if (playback.currentIndex != before) {
+            patterns.getOrNull(playback.currentIndex)?.let { currentPattern = it }
+        }
+    }
+
+    /** 按播放时间自动切换图案；仅设备运行中调用。 */
+    fun tickPlayback(dt: Double) {
+        val next = playback.tick(dt) ?: return
+        patterns.getOrNull(next)?.let { currentPattern = it }
+    }
 
     fun setPatternIndex(index: Int) {
         val p = patterns.getOrNull(index) ?: return
+        playback.select(index)
         currentPattern = p
     }
 

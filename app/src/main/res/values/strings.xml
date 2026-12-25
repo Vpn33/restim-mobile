@@ -20,6 +20,16 @@
 
     <!-- 相位图/图案/音量 -->
     <string name="pattern_generator">图案生成器</string>
+    <string name="pattern_play_mode">播放类型</string>
+    <string name="pattern_play_mode_fixed">固定</string>
+    <string name="pattern_play_mode_loop">列表循环</string>
+    <string name="pattern_play_mode_random">随机</string>
+    <string name="pattern_duration_type">播放时间类型</string>
+    <string name="pattern_duration_type_fixed">固定</string>
+    <string name="pattern_duration_type_random">随机</string>
+    <string name="pattern_duration_fixed">播放时间 [秒]</string>
+    <string name="pattern_duration_min">最短播放时间 [秒]</string>
+    <string name="pattern_duration_max">最长播放时间 [秒]</string>
     <string name="velocity">速度</string>
     <string name="volume">音量</string>
     <string name="volume_percent">音量 [%]</string>

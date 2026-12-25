@@ -84,6 +84,29 @@ class RestimEngine(context: Context) {
     var deviceTimeoutSeconds: Double = 10.0
         private set
 
+    // ---------------- 图案播放设置 ----------------
+
+    /** 图案播放类型：固定 / 列表循环 / 随机（持久化）。 */
+    @Volatile
+    var patternPlayMode: Int = PatternPlayMode.FIXED
+        private set
+    /** 播放时间类型：固定 / 随机（持久化）。 */
+    @Volatile
+    var patternDurationType: Int = PatternDurationType.FIXED
+        private set
+    /** 固定播放时间（秒，1..3600，持久化）。 */
+    @Volatile
+    var patternDurationFixed: Double = 30.0
+        private set
+    /** 随机播放时间最小值（秒，1..3600，持久化）。 */
+    @Volatile
+    var patternDurationMin: Double = 10.0
+        private set
+    /** 随机播放时间最大值（秒，1..3600，持久化）。 */
+    @Volatile
+    var patternDurationMax: Double = 60.0
+        private set
+
     /** 已选择的蓝牙设备地址/名称（持久化）。 */
     @Volatile
     var bleDeviceAddress: String? = null
@@ -185,6 +208,20 @@ class RestimEngine(context: Context) {
         lastWifiSsid = prefs.getString("wifi_last_ssid", "") ?: ""
         deviceTimeoutSeconds = clip(pf("device_timeout_seconds", 10.0), 0.0, 120.0)
 
+        // 图案播放设置
+        patternPlayMode = pi("pattern_play_mode", PatternPlayMode.FIXED).coerceIn(0, 2)
+        patternDurationType = pi("pattern_duration_type", PatternDurationType.FIXED).coerceIn(0, 1)
+        patternDurationFixed = clip(pf("pattern_duration_fixed", 30.0), 1.0, 3600.0)
+        var durMin = clip(pf("pattern_duration_min", 10.0), 1.0, 3600.0)
+        var durMax = clip(pf("pattern_duration_max", 60.0), 1.0, 3600.0)
+        if (durMin > durMax) {
+            val t = durMin
+            durMin = durMax
+            durMax = t
+        }
+        patternDurationMin = durMin
+        patternDurationMax = durMax
+
         // 脉冲设置
         axes.carrierFrequency.set(pf("pulse_carrier_frequency", 700.0))
         axes.pulseFrequency.set(pf("pulse_frequency", 70.0))
@@ -255,6 +292,7 @@ class RestimEngine(context: Context) {
         )
         motion3 = ThreePhaseMotion(axes)
         motion4 = FourPhaseMotion(axes)
+        applyPatternPlayback()
 
         loadSensors()
     }
@@ -370,8 +408,10 @@ class RestimEngine(context: Context) {
 
         if (config.mode == DeviceMode.FOUR_PHASE) {
             motion4.update()
+            if (state == EngineState.RUNNING) motion4.tickPlayback(dt)
         } else {
             motion3.update()
+            if (state == EngineState.RUNNING) motion3.tickPlayback(dt)
         }
 
         volumeAccum += dt
@@ -474,6 +514,58 @@ class RestimEngine(context: Context) {
     }
 
     // ---------------- 蓝牙连接与 WiFi 配置 ----------------
+
+    private fun applyPatternPlayback() {
+        motion3.configurePlayback(
+            patternPlayMode, patternDurationType,
+            patternDurationFixed, patternDurationMin, patternDurationMax,
+        )
+        motion4.configurePlayback(
+            patternPlayMode, patternDurationType,
+            patternDurationFixed, patternDurationMin, patternDurationMax,
+        )
+    }
+
+    fun setPatternPlayMode(mode: Int) {
+        engineHandler.post {
+            patternPlayMode = mode.coerceIn(0, 2)
+            applyPatternPlayback()
+            saveSoon()
+            publishSnapshot()
+        }
+    }
+
+    fun setPatternDurationType(type: Int) {
+        engineHandler.post {
+            patternDurationType = type.coerceIn(0, 1)
+            applyPatternPlayback()
+            saveSoon()
+        }
+    }
+
+    fun setPatternDurationFixed(seconds: Double) {
+        engineHandler.post {
+            patternDurationFixed = clip(seconds, 1.0, 3600.0)
+            applyPatternPlayback()
+            saveSoon()
+        }
+    }
+
+    fun setPatternDurationMin(seconds: Double) {
+        engineHandler.post {
+            patternDurationMin = clip(seconds, 1.0, patternDurationMax)
+            applyPatternPlayback()
+            saveSoon()
+        }
+    }
+
+    fun setPatternDurationMax(seconds: Double) {
+        engineHandler.post {
+            patternDurationMax = clip(seconds, patternDurationMin, 3600.0)
+            applyPatternPlayback()
+            saveSoon()
+        }
+    }
 
     fun setDeviceTimeoutSeconds(seconds: Double) {
         engineHandler.post {
@@ -1235,6 +1327,7 @@ class RestimEngine(context: Context) {
             imuSensitivity = imuSensitivity,
             details = computeDetails(transform),
             abIsA = abIsA,
+            patternIndex = if (isFour) motion4.patternIndex else motion3.patternIndex,
             transform = transform,
             sensorLive = sensors.live(clip(axes.sensorSuppression.lastValue(), 0.0, 1.0)),
             pressureSource = pressureSource,
@@ -1276,6 +1369,11 @@ class RestimEngine(context: Context) {
         e.putString("ble_device_name", bleDeviceName)
         e.putString("wifi_last_ssid", lastWifiSsid)
         e.putFloat("device_timeout_seconds", deviceTimeoutSeconds.toFloat())
+        e.putInt("pattern_play_mode", patternPlayMode)
+        e.putInt("pattern_duration_type", patternDurationType)
+        e.putFloat("pattern_duration_fixed", patternDurationFixed.toFloat())
+        e.putFloat("pattern_duration_min", patternDurationMin.toFloat())
+        e.putFloat("pattern_duration_max", patternDurationMax.toFloat())
         e.putInt("device_mode", config.mode.ordinal)
         e.putFloat("device_config_min_freq", config.minFrequency.toFloat())
         e.putFloat("device_config_max_freq", config.maxFrequency.toFloat())

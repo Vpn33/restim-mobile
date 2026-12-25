@@ -227,6 +227,7 @@ class EditNumberRow(
     label: String,
     initial: Double,
     val suffix: String,
+    private val decimals: Int = 2,
     val onChange: (Double) -> Unit,
 ) : LinearLayout(context) {
     private val edit: EditText
@@ -245,7 +246,7 @@ class EditNumberRow(
         edit = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setText(String.format(Locale.US, "%.2f", initial))
+            setText(formatValue(initial))
             setSelection(text.length)
             layoutParams = LinearLayout.LayoutParams(context.dpPx(90f), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
@@ -263,12 +264,15 @@ class EditNumberRow(
         })
     }
 
+    private fun formatValue(v: Double): String =
+        String.format(Locale.US, "%.${decimals}f", v)
+
     fun setValueExternal(v: Double) {
         if (edit.hasFocus()) return
         if (abs(v - value) < 1e-9) return
         value = v
         suppress = true
-        edit.setText(String.format(Locale.US, "%.2f", v))
+        edit.setText(formatValue(v))
         suppress = false
     }
 }

@@ -38,6 +38,7 @@ import com.restim.mobile.engine.UiSnapshot
 import com.restim.mobile.sensor.PressureSource
 import com.restim.mobile.ui.ABPanelBuilder
 import com.restim.mobile.ui.DeviceStatsPanel
+import com.restim.mobile.ui.EditNumberRow
 import com.restim.mobile.ui.FourPhaseView
 import com.restim.mobile.ui.Palette
 import com.restim.mobile.ui.Panel
@@ -87,6 +88,7 @@ class MainActivity : Activity() {
     private var lastSnapshot: UiSnapshot? = null
     private var currentState: EngineState = EngineState.IDLE
     private var suppressPatternCallback = false
+    private var lastSnapshotPatternIndex = -1
     private var pendingBleAction: (() -> Unit)? = null
     private var pendingBleDenied: (() -> Unit)? = null
     private var pendingWifiAction: (() -> Unit)? = null
@@ -300,6 +302,94 @@ class MainActivity : Activity() {
         }
         patternRow.addView(patternSpinner)
         patternCard.addView(patternRow)
+
+        // 播放类型 / 播放时间
+        fun patternRadio(textRes: Int): RadioButton = RadioButton(this).apply {
+            id = View.generateViewId()
+            text = getString(textRes)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Palette.TEXT)
+        }
+        val rbPlayFixed = patternRadio(R.string.pattern_play_mode_fixed)
+        val rbPlayLoop = patternRadio(R.string.pattern_play_mode_loop)
+        val rbPlayRandom = patternRadio(R.string.pattern_play_mode_random)
+        val playModeGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL
+            addView(rbPlayFixed)
+            addView(rbPlayLoop)
+            addView(rbPlayRandom)
+        }
+        when (engine.patternPlayMode) {
+            1 -> rbPlayLoop.isChecked = true
+            2 -> rbPlayRandom.isChecked = true
+            else -> rbPlayFixed.isChecked = true
+        }
+        val playModeRow = horizontalLayout()
+        playModeRow.addView(
+            textView(getString(R.string.pattern_play_mode), 13f),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        playModeRow.addView(playModeGroup)
+        patternCard.addView(playModeRow)
+
+        val durationSection = verticalLayout()
+        val rbDurFixed = patternRadio(R.string.pattern_duration_type_fixed)
+        val rbDurRandom = patternRadio(R.string.pattern_duration_type_random)
+        val durationTypeGroup = RadioGroup(this).apply {
+            orientation = RadioGroup.HORIZONTAL
+            addView(rbDurFixed)
+            addView(rbDurRandom)
+        }
+        if (engine.patternDurationType == 1) rbDurRandom.isChecked = true else rbDurFixed.isChecked = true
+        val durationTypeRow = horizontalLayout()
+        durationTypeRow.addView(
+            textView(getString(R.string.pattern_duration_type), 13f),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        durationTypeRow.addView(durationTypeGroup)
+        durationSection.addView(durationTypeRow)
+
+        val fixedDurationRow = EditNumberRow(
+            this, getString(R.string.pattern_duration_fixed), engine.patternDurationFixed, "s", 0
+        ) { v -> engine.setPatternDurationFixed(v) }
+        val minDurationRow = EditNumberRow(
+            this, getString(R.string.pattern_duration_min), engine.patternDurationMin, "s", 0
+        ) { v -> engine.setPatternDurationMin(v) }
+        val maxDurationRow = EditNumberRow(
+            this, getString(R.string.pattern_duration_max), engine.patternDurationMax, "s", 0
+        ) { v -> engine.setPatternDurationMax(v) }
+        durationSection.addView(fixedDurationRow)
+        durationSection.addView(minDurationRow)
+        durationSection.addView(maxDurationRow)
+        patternCard.addView(durationSection)
+
+        fun updatePlaybackVisibility() {
+            val mode = when (playModeGroup.checkedRadioButtonId) {
+                rbPlayLoop.id -> 1
+                rbPlayRandom.id -> 2
+                else -> 0
+            }
+            durationSection.visibility = if (mode == 0) View.GONE else View.VISIBLE
+            val randomDuration = durationTypeGroup.checkedRadioButtonId == rbDurRandom.id
+            fixedDurationRow.visibility = if (randomDuration) View.GONE else View.VISIBLE
+            minDurationRow.visibility = if (randomDuration) View.VISIBLE else View.GONE
+            maxDurationRow.visibility = if (randomDuration) View.VISIBLE else View.GONE
+        }
+        playModeGroup.setOnCheckedChangeListener { _, checkedId ->
+            val mode = when (checkedId) {
+                rbPlayLoop.id -> 1
+                rbPlayRandom.id -> 2
+                else -> 0
+            }
+            engine.setPatternPlayMode(mode)
+            updatePlaybackVisibility()
+        }
+        durationTypeGroup.setOnCheckedChangeListener { _, checkedId ->
+            engine.setPatternDurationType(if (checkedId == rbDurRandom.id) 1 else 0)
+            updatePlaybackVisibility()
+        }
+        updatePlaybackVisibility()
+
         velocityRow = SliderRow(
             this, getString(R.string.velocity), 0.0, 99.9, 0.1, 1, "",
             engine.velocity,
@@ -466,6 +556,7 @@ class MainActivity : Activity() {
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         patternSpinner.adapter = adapter
         patternSpinner.setSelection(0)
+        lastSnapshotPatternIndex = -1
         suppressPatternCallback = false
     }
 
@@ -485,6 +576,16 @@ class MainActivity : Activity() {
             rebuildPanels()
             rebuildPatternSpinner()
             updateVisualMode()
+        }
+
+        // 图案自动切换时同步下拉框显示
+        if (snapshot.patternIndex != lastSnapshotPatternIndex &&
+            snapshot.patternIndex in 0 until patternSpinner.count
+        ) {
+            lastSnapshotPatternIndex = snapshot.patternIndex
+            suppressPatternCallback = true
+            patternSpinner.setSelection(snapshot.patternIndex)
+            suppressPatternCallback = false
         }
 
         // 状态文字

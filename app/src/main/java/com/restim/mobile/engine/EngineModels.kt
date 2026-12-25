@@ -214,6 +214,8 @@ data class UiSnapshot(
     val imuSensitivity: ImuSensitivity?,
     val details: DetailsData,
     val abIsA: Boolean,
+    /** 当前正在播放的图案索引（用于同步图案下拉框）。 */
+    val patternIndex: Int = 0,
     val transform: DisplayTransform,
     val sensorLive: SensorLive,
     val pressureSource: Int,

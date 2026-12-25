@@ -20,6 +20,16 @@
 
     <!-- Phase diagram / pattern / volume -->
     <string name="pattern_generator">Pattern generator</string>
+    <string name="pattern_play_mode">Playback type</string>
+    <string name="pattern_play_mode_fixed">Fixed</string>
+    <string name="pattern_play_mode_loop">List loop</string>
+    <string name="pattern_play_mode_random">Random</string>
+    <string name="pattern_duration_type">Duration type</string>
+    <string name="pattern_duration_type_fixed">Fixed</string>
+    <string name="pattern_duration_type_random">Random</string>
+    <string name="pattern_duration_fixed">Playback time [s]</string>
+    <string name="pattern_duration_min">Min playback time [s]</string>
+    <string name="pattern_duration_max">Max playback time [s]</string>
     <string name="velocity">Velocity</string>
     <string name="volume">Volume</string>
     <string name="volume_percent">Volume [%]</string>
