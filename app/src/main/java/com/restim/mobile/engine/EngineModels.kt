@@ -10,10 +10,19 @@ import com.restim.mobile.math.ThreePhasePositionParams
 import com.restim.mobile.math.ThreePhasePositionTransformParams
 import com.restim.mobile.math.ThreePhaseTransform
 import com.restim.mobile.math.TemporalAxis
+import com.restim.mobile.ble.BleDeviceEntry
 import com.restim.mobile.proto.Capabilities
 import com.restim.mobile.proto.FirmwareVersion
 import com.restim.mobile.proto.ImuSensitivity
 import com.restim.mobile.sensor.SensorLive
+
+/** 设备连接方式。 */
+object ConnectionMode {
+    /** WiFi/TCP（使用设备 IP 连接 55533 端口）。 */
+    const val WIFI = 0
+    /** 蓝牙 BLE 透传。 */
+    const val BLE = 1
+}
 
 /** 设备模式：仅保留 FOC-Stim 的三相、四相与三相 A/B 测试。 */
 enum class DeviceMode {
@@ -210,6 +219,17 @@ data class UiSnapshot(
     val pressureSource: Int,
     val civetState: Int,
     val civetBattery: Int?,
+    // 连接与蓝牙/WiFi 配置
+    val connectionMode: Int = ConnectionMode.WIFI,
+    val bleState: Int = 0,
+    val bleScanning: Boolean = false,
+    val bleDevices: List<BleDeviceEntry> = emptyList(),
+    val bleDeviceAddress: String? = null,
+    val bleDeviceName: String? = null,
+    val wifiStatusText: String = "",
+    val wifiIpText: String? = null,
+    val wifiMessage: String = "",
+    val wifiScanningDevices: List<WifiScanResult> = emptyList(),
 )
 
 /** 引擎到界面的回调（全部在主线程）。 */

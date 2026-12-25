@@ -26,6 +26,9 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import com.restim.mobile.ble.BleDeviceEntry
+import com.restim.mobile.ble.BleFocStimLink
+import com.restim.mobile.engine.ConnectionMode
 import com.restim.mobile.engine.DeviceConfig
 import com.restim.mobile.engine.DeviceMode
 import com.restim.mobile.engine.EngineListener
@@ -42,6 +45,7 @@ import com.restim.mobile.ui.PulsePanelBuilder
 import com.restim.mobile.ui.SliderRow
 import com.restim.mobile.ui.ThreePhaseView
 import com.restim.mobile.ui.VolumeBarView
+import com.restim.mobile.ui.buildConnectionPanel
 import com.restim.mobile.ui.buildDetailsPanel
 import com.restim.mobile.ui.buildFourPhaseCalibrationPanel
 import com.restim.mobile.ui.buildSensorsPanel
@@ -83,8 +87,10 @@ class MainActivity : Activity() {
     private var lastSnapshot: UiSnapshot? = null
     private var currentState: EngineState = EngineState.IDLE
     private var suppressPatternCallback = false
-    private var pendingSourceAfterPermission = -1
-    private var blePermissionRequested = false
+    private var pendingBleAction: (() -> Unit)? = null
+    private var pendingBleDenied: (() -> Unit)? = null
+    private var pendingWifiAction: (() -> Unit)? = null
+    private var pendingWifiDenied: (() -> Unit)? = null
 
     override fun attachBaseContext(newBase: Context) {
         val lang = newBase.getSharedPreferences(RestimEngine.PREFS_NAME, Context.MODE_PRIVATE)
@@ -376,6 +382,7 @@ class MainActivity : Activity() {
                 })
                 newPanels.add(buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) })
                 newPanels.add(buildDetailsPanel(ctx, engine))
+                newPanels.add(buildConnectionPanel(ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked))
             }
             DeviceMode.FOUR_PHASE -> {
                 newPanels.add(buildFourPhaseCalibrationPanel(ctx, engine))
@@ -386,6 +393,7 @@ class MainActivity : Activity() {
                 })
                 newPanels.add(buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) })
                 newPanels.add(buildDetailsPanel(ctx, engine))
+                newPanels.add(buildConnectionPanel(ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked))
             }
             DeviceMode.AB_TEST -> {
                 newPanels.add(buildThreePhaseCalibrationPanel(ctx, engine))
@@ -394,6 +402,7 @@ class MainActivity : Activity() {
                     pulsePanelBuilder?.setBurstGapEnabled(enabled)
                 })
                 newPanels.add(buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) })
+                newPanels.add(buildConnectionPanel(ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked))
             }
         }
         pulsePanelBuilder = pulseBuilder
@@ -482,8 +491,13 @@ class MainActivity : Activity() {
         val status = when (snapshot.state) {
             EngineState.IDLE -> {
                 val err = snapshot.errorDetail
-                if (err.isNullOrEmpty()) getString(R.string.status_idle)
-                else getString(R.string.status_error_fmt, err)
+                when {
+                    !err.isNullOrEmpty() -> getString(R.string.status_error_fmt, err)
+                    snapshot.connectionMode == ConnectionMode.BLE &&
+                        snapshot.bleState == BleFocStimLink.STATE_CONNECTED ->
+                        getString(R.string.status_ble_idle)
+                    else -> getString(R.string.status_idle)
+                }
             }
             EngineState.CONNECTING -> getString(R.string.status_connecting)
             EngineState.STARTING -> getString(R.string.status_starting)
@@ -527,11 +541,19 @@ class MainActivity : Activity() {
 
     private fun onStartStopClicked() {
         if (currentState == EngineState.IDLE) {
-            if (engine.ip.trim().isEmpty()) {
-                Toast.makeText(this, R.string.ip_empty, Toast.LENGTH_SHORT).show()
-                openConfigDialog()
+            if (engine.connectionMode == ConnectionMode.BLE) {
+                if (engine.bleDeviceAddress.isNullOrEmpty()) {
+                    Toast.makeText(this, R.string.ble_no_device, Toast.LENGTH_SHORT).show()
+                } else {
+                    runWithBlePermission({ engine.start() })
+                }
             } else {
-                engine.start()
+                if (engine.ip.trim().isEmpty()) {
+                    Toast.makeText(this, R.string.ip_empty, Toast.LENGTH_SHORT).show()
+                    openConfigDialog()
+                } else {
+                    engine.start()
+                }
             }
         } else {
             engine.stop()
@@ -559,18 +581,56 @@ class MainActivity : Activity() {
     private fun hasBlePermissions(): Boolean =
         requiredBlePermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
+    /** 在具备蓝牙权限时执行 action，否则弹出权限申请。 */
+    private fun runWithBlePermission(onGranted: () -> Unit, onDenied: (() -> Unit)? = null) {
+        if (hasBlePermissions()) {
+            onGranted()
+            return
+        }
+        pendingBleAction = onGranted
+        pendingBleDenied = onDenied
+        requestPermissions(requiredBlePermissions(), REQUEST_BLE_PERMISSIONS)
+    }
+
     private fun selectPressureSource(source: Int) {
         if (source == PressureSource.CIVET) {
-            if (hasBlePermissions()) {
-                engine.setPressureSource(source)
-            } else if (!blePermissionRequested) {
-                blePermissionRequested = true
-                pendingSourceAfterPermission = source
-                requestPermissions(requiredBlePermissions(), REQUEST_BLE_PERMISSIONS)
-            }
+            runWithBlePermission(
+                onGranted = { engine.setPressureSource(PressureSource.CIVET) },
+                onDenied = {
+                    if (engine.pressureSource == PressureSource.CIVET) {
+                        engine.setPressureSource(PressureSource.DEVICE)
+                    }
+                },
+            )
         } else {
             engine.setPressureSource(source)
         }
+    }
+
+    private fun onBleScanClicked() {
+        runWithBlePermission({ engine.startBleScan() })
+    }
+
+    /** WiFi 扫描需要定位权限（Android 6+ 为运行时危险权限）。 */
+    private fun hasWifiScanPermission(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun runWithWifiScanPermission(onGranted: () -> Unit, onDenied: (() -> Unit)? = null) {
+        if (hasWifiScanPermission()) {
+            onGranted()
+            return
+        }
+        pendingWifiAction = onGranted
+        pendingWifiDenied = onDenied
+        requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), REQUEST_WIFI_PERMISSIONS)
+    }
+
+    private fun onWifiScanClicked() {
+        runWithWifiScanPermission({ engine.startWifiScan() })
+    }
+
+    private fun onBleDeviceSelected(entry: BleDeviceEntry) {
+        runWithBlePermission({ engine.connectBle(entry.address, entry.name) })
     }
 
     override fun onRequestPermissionsResult(
@@ -579,18 +639,35 @@ class MainActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQUEST_BLE_PERMISSIONS) return
         val granted = grantResults.isNotEmpty() &&
             grantResults.all { it == PackageManager.PERMISSION_GRANTED }
-        if (granted && pendingSourceAfterPermission == PressureSource.CIVET) {
-            engine.setPressureSource(PressureSource.CIVET)
-        } else if (!granted) {
-            Toast.makeText(this, R.string.ble_permission_denied, Toast.LENGTH_SHORT).show()
-            if (engine.pressureSource == PressureSource.CIVET) {
-                engine.setPressureSource(PressureSource.DEVICE)
+        when (requestCode) {
+            REQUEST_BLE_PERMISSIONS -> {
+                val action = pendingBleAction
+                val denied = pendingBleDenied
+                pendingBleAction = null
+                pendingBleDenied = null
+                if (granted) {
+                    action?.invoke()
+                } else {
+                    Toast.makeText(this, R.string.ble_permission_denied, Toast.LENGTH_SHORT).show()
+                    denied?.invoke()
+                }
             }
+            REQUEST_WIFI_PERMISSIONS -> {
+                val action = pendingWifiAction
+                val denied = pendingWifiDenied
+                pendingWifiAction = null
+                pendingWifiDenied = null
+                if (granted) {
+                    action?.invoke()
+                } else {
+                    Toast.makeText(this, R.string.wifi_permission_denied, Toast.LENGTH_SHORT).show()
+                    denied?.invoke()
+                }
+            }
+            else -> return
         }
-        pendingSourceAfterPermission = -1
     }
 
     private fun openConfigDialog() {
@@ -678,7 +755,7 @@ class MainActivity : Activity() {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val ip = ipEdit.text.toString().trim()
-                if (ip.isEmpty()) {
+                if (engine.connectionMode == ConnectionMode.WIFI && ip.isEmpty()) {
                     Toast.makeText(this, R.string.invalid_ip, Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
@@ -707,5 +784,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_BLE_PERMISSIONS = 1001
+        private const val REQUEST_WIFI_PERMISSIONS = 1002
     }
 }

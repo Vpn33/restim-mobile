@@ -38,6 +38,12 @@ object OutputMode {
     const val OUTPUT_FOURPHASE_INDIVIDUAL_ELECTRODES = 4
 }
 
+/** RPC 请求字段号（与 proto/focstim/focstim_rpc.proto 一致）。 */
+object RpcField {
+    const val REQUEST_WIFI_PARAMETERS_SET = 507
+    const val REQUEST_WIFI_IP_GET = 508
+}
+
 /** 手写 protobuf 线格式读取结果。 */
 sealed class WireValue {
     class Var(val value: Long) : WireValue()
@@ -215,6 +221,10 @@ data class ParsedResponse(
     val hasSignalStart: Boolean,
     val imuStart: ImuSensitivity?,
     val hasAxisMoveTo: Boolean,
+    /** ResponseWifiParametersSet（字段 507）是否出现。 */
+    val hasWifiParametersSet: Boolean = false,
+    /** ResponseWifiIPGet（字段 508）返回的设备 IP（大端 uint32）；未获取到为 0。 */
+    val wifiIp: Int? = null,
 )
 
 data class ParsedRpcMessage(
@@ -289,6 +299,7 @@ private fun parseResponse(data: ByteArray): ParsedResponse {
     }
     val imuMsg = msg.message(600)
     val imu = imuMsg?.let { ImuSensitivity(accSensitivity = it.float(1), gyrSensitivity = it.float(2)) }
+    val wifiIpMsg = msg.message(RpcField.REQUEST_WIFI_IP_GET)
     return ParsedResponse(
         id = id,
         hasError = error != null,
@@ -298,6 +309,8 @@ private fun parseResponse(data: ByteArray): ParsedResponse {
         hasSignalStart = msg.has(502),
         imuStart = imu,
         hasAxisMoveTo = msg.has(5),
+        hasWifiParametersSet = msg.has(RpcField.REQUEST_WIFI_PARAMETERS_SET),
+        wifiIp = wifiIpMsg?.varint(1)?.toInt() ?: if (wifiIpMsg != null) 0 else null,
     )
 }
 

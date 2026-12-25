@@ -9,11 +9,9 @@ import com.restim.mobile.proto.ParsedNotification
 import com.restim.mobile.proto.ParsedResponse
 import com.restim.mobile.proto.ParsedRpcMessage
 import com.restim.mobile.proto.ProtoWriter
+import com.restim.mobile.proto.RpcField
 import com.restim.mobile.proto.buildRequestMessage
 import com.restim.mobile.proto.parseRpcMessage
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
 import kotlin.random.Random
 
 /** 设备回调接口，全部在 engine 线程上被调用。 */
@@ -44,20 +42,27 @@ interface FocStimListener {
     fun onPressure(pressure: Double) {}
 }
 
+/** 会话类型：CONTROL 仅握手并保持连接（用于蓝牙下发 WiFi 配置），STIMULATION 执行完整启动与参数下发。 */
+enum class DeviceSessionMode {
+    CONTROL,
+    STIMULATION,
+}
+
 /**
- * FOC-Stim 网络设备（原版 device/focstim/proto_device.py + proto_api.py 的合并移植）。
- * 负责：TCP 连接、HDLC 帧收发、RPC 请求/超时/响应匹配、握手流程、60Hz 参数下发、通知分发。
- * 所有状态机方法都在 engine Handler 线程上执行；只有读线程解析并投递消息。
+ * FOC-Stim 设备会话（原版 device/focstim/proto_device.py + proto_api.py 的合并移植）。
+ * 负责：HDLC 帧收发、RPC 请求/超时/响应匹配、握手流程、30Hz 参数下发、通知分发。
+ * 字节传输由 [DeviceTransport] 提供（TCP 或 BLE）。
+ * 所有状态机方法都在 engine Handler 线程上执行。
  */
 class FocStimDevice(
-    private val host: String,
-    private val port: Int,
+    private val transport: DeviceTransport,
     private val outputMode: Int,
+    private val sessionMode: DeviceSessionMode,
     private val handler: Handler,
     private val paramsProvider: () -> Map<Int, Double>,
     private val listener: FocStimListener,
 ) {
-    private enum class Phase { IDLE, CONNECTING, WAIT_FIRMWARE, WAIT_CAPS, WAIT_IMU, STARTING, RUNNING }
+    private enum class Phase { IDLE, CONNECTING, WAIT_FIRMWARE, WAIT_CAPS, WAIT_IMU, STARTING, RUNNING, CONTROL_READY }
 
     private class Pending(
         val deadline: Double,
@@ -65,11 +70,10 @@ class FocStimDevice(
         val onResult: (ParsedResponse) -> Unit,
     )
 
-    @Volatile
-    private var socket: Socket? = null
+    private val hdlc = Hdlc()
     @Volatile
     private var phase = Phase.IDLE
-    private val hdlc = Hdlc()
+    private var connected = false
     private val pending = HashMap<Int, Pending>()
     private var requestId = Random.nextInt(1, 4096)
     private var oldDict: Map<Int, Double> = emptyMap()
@@ -79,14 +83,6 @@ class FocStimDevice(
     var updatesSent = 0
         private set
 
-    // 设备信息（用于 UI 显示）
-    @Volatile
-    private var firmwareVersionUi: com.restim.mobile.proto.FirmwareVersion? = null
-    @Volatile
-    private var capabilitiesUi: com.restim.mobile.proto.Capabilities? = null
-    @Volatile
-    private var imuSensitivityUi: com.restim.mobile.proto.ImuSensitivity? = null
-
     companion object {
         const val FOCSTIM_VERSION_MAJOR = 2
         const val FOCSTIM_VERSION_MINIMUM_MINOR = 0
@@ -95,58 +91,44 @@ class FocStimDevice(
         const val TIMEOUT_UPDATE_MS = 4000L
     }
 
+    private val transportListener = object : DeviceTransport.Listener {
+        override fun onConnected() {
+            if (phase == Phase.CONNECTING) onTransportConnected()
+        }
+
+        override fun onBytes(data: ByteArray) {
+            if (phase == Phase.IDLE) return
+            val frames = hdlc.parse(data)
+            for (frame in frames) {
+                val msg: ParsedRpcMessage? = try {
+                    parseRpcMessage(frame)
+                } catch (_: Exception) {
+                    null
+                }
+                if (msg == null) {
+                    listener.onDebug("protobuf decode error")
+                    continue
+                }
+                handleRpcMessage(msg)
+            }
+        }
+
+        override fun onClosed(reason: String?) {
+            if (phase == Phase.IDLE) return
+            val r = reason ?: "connection closed"
+            pending.clear()
+            phase = Phase.IDLE
+            connected = false
+            listener.onStopped(r)
+        }
+    }
+
     /** 开始连接（必须在 engine 线程调用）。 */
     fun start() {
         if (phase != Phase.IDLE) return
         phase = Phase.CONNECTING
-        Thread({
-            var s: Socket? = null
-            try {
-                s = Socket()
-                s.tcpNoDelay = true
-                s.connect(InetSocketAddress(host, port), 3000)
-                val connectedSocket = s
-                handler.post {
-                    if (phase == Phase.CONNECTING) {
-                        socket = connectedSocket
-                        onSocketConnected()
-                    } else {
-                        // 连接建立前已经被用户停止：关闭刚建立的连接
-                        try {
-                            connectedSocket.close()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-                val input = s.getInputStream()
-                val buf = ByteArray(256)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    val chunk = buf.copyOf(n)
-                    val frames = hdlc.parse(chunk)
-                    for (frame in frames) {
-                        val msg: ParsedRpcMessage? = try {
-                            parseRpcMessage(frame)
-                        } catch (e: Exception) {
-                            null
-                        }
-                        if (msg == null) {
-                            handler.post { listener.onDebug("protobuf decode error") }
-                            continue
-                        }
-                        handler.post { handleRpcMessage(msg) }
-                    }
-                }
-                throw IOException("connection closed")
-            } catch (e: Exception) {
-                try {
-                    s?.close()
-                } catch (_: Exception) {
-                }
-                handler.post { handleIoError(e) }
-            }
-        }, "focstim-tcp").start()
+        transport.listener = transportListener
+        transport.start()
     }
 
     /** engine 每 16ms 调用一次：检查请求超时，并在运行状态下发送脏参数。 */
@@ -165,29 +147,29 @@ class FocStimDevice(
     /** 主动停止（必须在 engine 线程调用）。reason 为 null 表示正常停止。 */
     fun stop(reason: String? = null) {
         if (phase == Phase.IDLE) return
-        val s = socket
-        // 已连接时先尽力发送 stop signal
-        if (s != null && !s.isClosed && phase != Phase.CONNECTING) {
+        val sendStopSignal = connected &&
+            sessionMode == DeviceSessionMode.STIMULATION &&
+            phase != Phase.CONNECTING &&
+            phase != Phase.CONTROL_READY
+        if (sendStopSignal) {
             try {
                 val id = nextRequestId()
                 val framed = Hdlc.encode(buildRequestMessage(id, 503, ByteArray(0)))
-                s.getOutputStream().write(framed)
-                s.getOutputStream().flush()
+                transport.send(framed)
             } catch (_: Exception) {
             }
         }
         pending.clear()
         phase = Phase.IDLE
-        socket = null
-        try {
-            s?.close()
-        } catch (_: Exception) {
-        }
+        connected = false
+        transport.listener = null
+        transport.stop()
         listener.onStopped(reason)
     }
 
-    private fun onSocketConnected() {
+    private fun onTransportConnected() {
         if (phase != Phase.CONNECTING) return
+        connected = true
         listener.onConnected()
         requestFirmwareVersion()
     }
@@ -195,12 +177,6 @@ class FocStimDevice(
     private fun fail(reason: String) {
         if (phase == Phase.IDLE) return
         listener.onDebug(reason)
-        stop(reason)
-    }
-
-    private fun handleIoError(e: Exception) {
-        if (phase == Phase.IDLE) return
-        val reason = e.message ?: e.javaClass.simpleName
         stop(reason)
     }
 
@@ -217,21 +193,11 @@ class FocStimDevice(
         onResult: (ParsedResponse) -> Unit,
         onTimeout: () -> Unit,
     ): Boolean {
-        val s = socket
-        if (s == null || s.isClosed) {
-            return false
-        }
+        if (phase == Phase.IDLE) return false
         val id = nextRequestId()
         val rpc = buildRequestMessage(id, field, body)
         val framed = Hdlc.encode(rpc)
-        try {
-            val out = s.getOutputStream()
-            out.write(framed)
-            out.flush()
-        } catch (e: IOException) {
-            handleIoError(e)
-            return false
-        }
+        if (!transport.send(framed)) return false
         pending[id] = Pending(Clock.now() + timeoutMs / 1000.0, onTimeout, onResult)
         return true
     }
@@ -296,11 +262,47 @@ class FocStimDevice(
         }
     }
 
+    // ---------------- WiFi RPC（507 下发 / 508 读取 IP） ----------------
+
+    /** 下发 WiFi 名称与密码（RPC 507）。回调在 engine 线程执行。 */
+    fun requestWifiSet(ssid: String, password: String, callback: (Boolean, String?) -> Unit) {
+        val body = ProtoWriter()
+            .string(1, ssid)
+            .string(2, password)
+            .toByteArray()
+        val sent = sendRequest(
+            field = RpcField.REQUEST_WIFI_PARAMETERS_SET,
+            body = body,
+            timeoutMs = TIMEOUT_UPDATE_MS,
+            onResult = { resp ->
+                if (resp.hasError) callback(false, "error code ${resp.errorCode}")
+                else callback(true, null)
+            },
+            onTimeout = { callback(false, "timeout") },
+        )
+        if (!sent) callback(false, "not connected")
+    }
+
+    /** 读取设备 WiFi IP（RPC 508）。ip 为 0 表示设备尚未获取到地址。 */
+    fun requestWifiIp(callback: (Int?, String?) -> Unit) {
+        val sent = sendRequest(
+            field = RpcField.REQUEST_WIFI_IP_GET,
+            body = ByteArray(0),
+            timeoutMs = TIMEOUT_UPDATE_MS,
+            onResult = { resp ->
+                if (resp.hasError) callback(null, "error code ${resp.errorCode}")
+                else callback(resp.wifiIp ?: 0, null)
+            },
+            onTimeout = { callback(null, "timeout") },
+        )
+        if (!sent) callback(null, "not connected")
+    }
+
     // ---------------- 握手流程（与 proto_device.py 一致） ----------------
 
     private fun requestFirmwareVersion() {
         phase = Phase.WAIT_FIRMWARE
-        sendRequest(
+        val sent = sendRequest(
             field = 500,
             body = ByteArray(0),
             timeoutMs = TIMEOUT_SETUP_MS,
@@ -322,11 +324,12 @@ class FocStimDevice(
             },
             onTimeout = { fail("timeout requesting firmware version") },
         )
+        if (!sent) fail("send failed")
     }
 
     private fun getCapabilities() {
         phase = Phase.WAIT_CAPS
-        sendRequest(
+        val sent = sendRequest(
             field = 501,
             body = ByteArray(0),
             timeoutMs = TIMEOUT_SETUP_MS,
@@ -336,7 +339,9 @@ class FocStimDevice(
                     fail("capabilities response missing")
                 } else {
                     updateCapabilities(caps.threephase, caps.fourphase, caps.battery, caps.deviceVolume, caps.lsm6dsox)
-                    if (caps.lsm6dsox) {
+                    if (sessionMode == DeviceSessionMode.CONTROL) {
+                        phase = Phase.CONTROL_READY
+                    } else if (caps.lsm6dsox) {
                         startLsm6dsox()
                     } else {
                         startSignalGeneration()
@@ -345,6 +350,7 @@ class FocStimDevice(
             },
             onTimeout = { fail("timeout requesting capabilities") },
         )
+        if (!sent) fail("send failed")
     }
 
     private fun startLsm6dsox() {
@@ -354,7 +360,7 @@ class FocStimDevice(
             .float(2, 4f)   // LSM6DSOX_ACC_FULLSCALE
             .float(3, 500f) // LSM6DSOX_GYR_FULLSCALE
             .toByteArray()
-        sendRequest(
+        val sent = sendRequest(
             field = 600,
             body = body,
             timeoutMs = TIMEOUT_SETUP_MS,
@@ -369,6 +375,7 @@ class FocStimDevice(
             },
             onTimeout = { fail("timeout starting IMU datastream") },
         )
+        if (!sent) fail("send failed")
     }
 
     private fun startSignalGeneration() {
@@ -377,7 +384,7 @@ class FocStimDevice(
         transmitDirtyParams(0)
         if (phase == Phase.IDLE) return
         val body = ProtoWriter().varint(1, outputMode.toLong()).toByteArray()
-        sendRequest(
+        val sent = sendRequest(
             field = 502,
             body = body,
             timeoutMs = TIMEOUT_SETUP_MS,
@@ -392,30 +399,27 @@ class FocStimDevice(
             },
             onTimeout = { fail("timeout starting signal") },
         )
+        if (!sent) fail("send failed")
     }
 
     /** 更新固件版本信息 */
     private fun updateFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String) {
-        firmwareVersionUi = com.restim.mobile.proto.FirmwareVersion(major, minor, revision, branch)
         handler.post { listener.onFirmwareVersion(major, minor, revision, branch) }
     }
 
     /** 更新设备能力信息 */
-    private fun updateCapabilities(threePhase: Boolean, fourPhase: Boolean, battery: Boolean, deviceVolume: Boolean, lsm6dsox: Boolean) {
-        capabilitiesUi = com.restim.mobile.proto.Capabilities(
-            threephase = threePhase,
-            fourphase = fourPhase,
-            battery = battery,
-            deviceVolume = deviceVolume,
-            maximumWaveformAmplitudeAmps = 0.2f, // 默认值
-            lsm6dsox = lsm6dsox,
-        )
+    private fun updateCapabilities(
+        threePhase: Boolean,
+        fourPhase: Boolean,
+        battery: Boolean,
+        deviceVolume: Boolean,
+        lsm6dsox: Boolean,
+    ) {
         handler.post { listener.onCapabilities(threePhase, fourPhase, battery, deviceVolume, lsm6dsox) }
     }
 
     /** 更新 IMU 灵敏度（原始值） */
     private fun updateImuSensitivity(acc: Float, gyr: Float) {
-        imuSensitivityUi = com.restim.mobile.proto.ImuSensitivity(accSensitivity = acc, gyrSensitivity = gyr)
         handler.post { listener.onImuSensitivity(acc, gyr) }
     }
 
@@ -423,9 +427,8 @@ class FocStimDevice(
         if (phase == Phase.IDLE) return
         if (pending.size > 20) return
         val newDict = paramsProvider()
-        var completed = false
         for ((axis, value) in newDict) {
-            if (phase == Phase.IDLE) break
+            if (phase == Phase.IDLE) return
             val old = oldDict[axis]
             if (old == null || value != old) {
                 val body = ProtoWriter()
@@ -433,13 +436,17 @@ class FocStimDevice(
                     .float(3, value.toFloat())
                     .varint(4, interval.toLong())
                     .toByteArray()
-                sendRequest(
+                val sent = sendRequest(
                     field = 5,
                     body = body,
                     timeoutMs = TIMEOUT_UPDATE_MS,
-                    onResult = { completed = true },
+                    onResult = { },
                     onTimeout = { fail("FOC-Stim request timed out") },
                 )
+                if (!sent) {
+                    fail("send failed")
+                    return
+                }
                 updatesSent++
             }
         }

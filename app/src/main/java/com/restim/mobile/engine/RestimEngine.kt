@@ -5,8 +5,13 @@ import android.content.SharedPreferences
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import com.restim.mobile.R
+import com.restim.mobile.ble.BleFocStimLink
+import com.restim.mobile.device.BleTransportAdapter
+import com.restim.mobile.device.DeviceSessionMode
 import com.restim.mobile.device.FocStimDevice
 import com.restim.mobile.device.FocStimListener
+import com.restim.mobile.device.TcpTransport
 import com.restim.mobile.math.Clock
 import com.restim.mobile.math.ComplexNumber
 import com.restim.mobile.math.ThreePhaseCoordinateTransform
@@ -67,6 +72,50 @@ class RestimEngine(context: Context) {
     private var civetBattery: Int? = null
     private var civet: CivetBleSensor? = null
 
+    // ---------------- 连接方式与 BLE / WiFi 配置 ----------------
+
+    /** 当前连接方式：ConnectionMode.WIFI 或 ConnectionMode.BLE（持久化）。 */
+    @Volatile
+    var connectionMode: Int = ConnectionMode.WIFI
+        private set
+
+    /** 已选择的蓝牙设备地址/名称（持久化）。 */
+    @Volatile
+    var bleDeviceAddress: String? = null
+        private set
+    @Volatile
+    var bleDeviceName: String? = null
+        private set
+
+    @Volatile
+    private var bleState: Int = BleFocStimLink.STATE_DISCONNECTED
+    @Volatile
+    private var bleScanning: Boolean = false
+    private val bleLink: BleFocStimLink by lazy { BleFocStimLink(appContext, engineHandler, bleLinkListener) }
+    private var bleSessionAdapter: BleTransportAdapter? = null
+    /** 蓝牙空闲控制会话（仅握手并保持连接，用于下发 WiFi 配置）。 */
+    private var controlDevice: FocStimDevice? = null
+
+    @Volatile
+    private var wifiStatusText: String = ""
+    @Volatile
+    private var wifiIpText: String? = null
+    @Volatile
+    private var wifiMessage: String = ""
+    private var wifiPollToken = 0
+    private var wifiPollRemaining = 0
+    /** 上次成功下发的 WiFi SSID（仅保存名称，不保存密码）。 */
+    @Volatile
+    var lastWifiSsid: String = ""
+        private set
+
+    // WiFi 扫描相关
+    @Volatile
+    private var wifiScanning: Boolean = false
+    @Volatile
+    private var wifiScanDevices: List<WifiScanResult> = emptyList()
+    private val wifiWorkManagerName = "wifi_scan_channel"
+
     // 设备信息
     @Volatile
     private var firmwareVersion: com.restim.mobile.proto.FirmwareVersion? = null
@@ -121,6 +170,14 @@ class RestimEngine(context: Context) {
             waveformAmplitudeAmps = pf("device_config_waveform_amplitude_amps", 0.120),
         )
         ip = prefs.getString("focstim_ip", "") ?: ""
+        connectionMode = if (pi("connection_mode", ConnectionMode.WIFI) == ConnectionMode.BLE) {
+            ConnectionMode.BLE
+        } else {
+            ConnectionMode.WIFI
+        }
+        bleDeviceAddress = prefs.getString("ble_device_address", null)
+        bleDeviceName = prefs.getString("ble_device_name", null)
+        lastWifiSsid = prefs.getString("wifi_last_ssid", "") ?: ""
 
         // 脉冲设置
         axes.carrierFrequency.set(pf("pulse_carrier_frequency", 700.0))
@@ -331,30 +388,66 @@ class RestimEngine(context: Context) {
     fun start() {
         engineHandler.post {
             if (state != EngineState.IDLE) return@post
-            val host = ip.trim()
-            if (host.isEmpty()) return@post
-            errorDetail = null
-            state = EngineState.CONNECTING
-            volume.setPlayState(true)
-            val algo = createAlgorithm()
-            algorithm = algo
-            val outputMode = if (config.mode == DeviceMode.FOUR_PHASE) {
-                OutputMode.OUTPUT_FOURPHASE_INDIVIDUAL_ELECTRODES
+            if (connectionMode == ConnectionMode.BLE) {
+                startBleStimulationInternal()
             } else {
-                OutputMode.OUTPUT_THREEPHASE
+                startWifiStimulationInternal()
             }
-            val dev = FocStimDevice(
-                host = host,
-                port = 55533,
-                outputMode = outputMode,
-                handler = engineHandler,
-                paramsProvider = { algo.parameterDict() },
-                listener = deviceListener,
-            )
-            device = dev
-            dev.start()
-            publishSnapshot()
         }
+    }
+
+    private fun outputModeForConfig(): Int =
+        if (config.mode == DeviceMode.FOUR_PHASE) OutputMode.OUTPUT_FOURPHASE_INDIVIDUAL_ELECTRODES
+        else OutputMode.OUTPUT_THREEPHASE
+
+    private fun startWifiStimulationInternal() {
+        val host = ip.trim()
+        if (host.isEmpty()) return
+        errorDetail = null
+        state = EngineState.CONNECTING
+        volume.setPlayState(true)
+        val algo = createAlgorithm()
+        algorithm = algo
+        val transport = TcpTransport(host, 55533, engineHandler)
+        val dev = FocStimDevice(
+            transport = transport,
+            outputMode = outputModeForConfig(),
+            sessionMode = DeviceSessionMode.STIMULATION,
+            handler = engineHandler,
+            paramsProvider = { algo.parameterDict() },
+            listener = deviceListener,
+        )
+        device = dev
+        dev.start()
+        publishSnapshot()
+    }
+
+    private fun startBleStimulationInternal() {
+        val address = bleDeviceAddress
+        if (address.isNullOrEmpty()) {
+            errorDetail = appContext.getString(R.string.ble_no_device)
+            publishSnapshot()
+            return
+        }
+        stopControlSession()
+        errorDetail = null
+        state = EngineState.CONNECTING
+        volume.setPlayState(true)
+        val algo = createAlgorithm()
+        algorithm = algo
+        val adapter = BleTransportAdapter(bleLink, address)
+        bleSessionAdapter = adapter
+        val dev = FocStimDevice(
+            transport = adapter,
+            outputMode = outputModeForConfig(),
+            sessionMode = DeviceSessionMode.STIMULATION,
+            handler = engineHandler,
+            paramsProvider = { algo.parameterDict() },
+            listener = deviceListener,
+        )
+        device = dev
+        dev.start()
+        publishSnapshot()
     }
 
     fun stop() {
@@ -368,6 +461,430 @@ class RestimEngine(context: Context) {
                 volume.setPlayState(false)
                 publishSnapshot()
             }
+        }
+    }
+
+    // ---------------- 蓝牙连接与 WiFi 配置 ----------------
+
+    fun setConnectionMode(mode: Int) {
+        engineHandler.post {
+            if (mode != ConnectionMode.WIFI && mode != ConnectionMode.BLE) return@post
+            if (connectionMode == mode) return@post
+            if (state != EngineState.IDLE) return@post
+            connectionMode = mode
+            if (mode == ConnectionMode.WIFI) {
+                stopControlSession()
+                stopWifiPolling()
+                bleLink.disconnect()
+                // 切换到 WiFi 模式时，如果有从蓝牙读取的 IP，应用到配置中
+                if (wifiIpText != null && wifiIpText!!.isNotEmpty()) {
+                    ip = wifiIpText!!
+                    saveSoon()
+                    mainHandler.post { for (l in listeners) l.onConfigChanged() }
+                }
+            } else {
+                startControlSessionIfNeeded()
+            }
+            saveSoon()
+            publishSnapshot()
+        }
+    }
+
+    fun startBleScan() {
+        engineHandler.post {
+            if (state != EngineState.IDLE) return@post
+            bleLink.startScan()
+            publishSnapshot()
+        }
+    }
+
+    fun stopBleScan() {
+        engineHandler.post { bleLink.stopScan() }
+    }
+
+    fun connectBle(address: String, name: String) {
+        engineHandler.post {
+            if (state != EngineState.IDLE) return@post
+            val sameDevice = address == bleDeviceAddress && bleLink.isConnected
+            bleDeviceAddress = address
+            bleDeviceName = name
+            if (sameDevice) {
+                startControlSessionIfNeeded()
+                saveSoon()
+                publishSnapshot()
+                return@post
+            }
+            stopControlSession()
+            stopWifiPolling()
+            wifiStatusText = ""
+            wifiIpText = null
+            wifiMessage = ""
+            bleLink.stopScan()
+            bleLink.connect(address)
+            saveSoon()
+            publishSnapshot()
+        }
+    }
+
+    fun disconnectBle() {
+        engineHandler.post {
+            if (state != EngineState.IDLE) return@post
+            stopControlSession()
+            stopWifiPolling()
+            // 断开蓝牙前，如果已读取到设备 IP，保存到配置中
+            if (wifiIpText != null && wifiIpText!!.isNotEmpty()) {
+                ip = wifiIpText!!
+                saveSoon()
+                mainHandler.post { for (l in listeners) l.onConfigChanged() }
+            }
+            bleLink.disconnect()
+            // 清空状态显示，但配置中的 IP 已保存
+            wifiStatusText = ""
+            wifiIpText = null
+            publishSnapshot()
+        }
+    }
+
+    private fun stopControlSession() {
+        val ctrl = controlDevice
+        if (ctrl == null) return
+        controlDevice = null
+        if (device == null) bleSessionAdapter = null
+        ctrl.stop(null)
+    }
+
+    private fun startControlSessionIfNeeded() {
+        if (connectionMode != ConnectionMode.BLE) return
+        if (state != EngineState.IDLE) return
+        if (device != null || controlDevice != null) return
+        if (!bleLink.isConnected) return
+        val adapter = BleTransportAdapter(bleLink)
+        bleSessionAdapter = adapter
+        val dev = FocStimDevice(
+            transport = adapter,
+            outputMode = OutputMode.OUTPUT_UNKNOWN,
+            sessionMode = DeviceSessionMode.CONTROL,
+            handler = engineHandler,
+            paramsProvider = { emptyMap() },
+            listener = controlListener,
+        )
+        controlDevice = dev
+        dev.start()
+    }
+
+    private val bleLinkListener = object : BleFocStimLink.Listener {
+        override fun onStateChanged(state: Int) {
+            bleState = state
+            publishSnapshot()
+        }
+
+        override fun onScanStateChanged(scanning: Boolean) {
+            bleScanning = scanning
+            publishSnapshot()
+        }
+
+        override fun onConnected() {
+            bleState = BleFocStimLink.STATE_CONNECTED
+            val adapter = bleSessionAdapter
+            if (adapter != null) {
+                adapter.onLinkConnected()
+            } else if (state == EngineState.IDLE && connectionMode == ConnectionMode.BLE) {
+                startControlSessionIfNeeded()
+            }
+            engineHandler.postDelayed({
+                if (bleLink.isConnected) bleLink.readWifiStatus()
+            }, 600)
+            publishSnapshot()
+        }
+
+        override fun onDisconnected(reason: String?) {
+            bleState = BleFocStimLink.STATE_DISCONNECTED
+            stopWifiPolling()
+            wifiStatusText = ""
+            wifiIpText = null
+            val adapter = bleSessionAdapter
+            adapter?.onLinkClosed(reason)
+            publishSnapshot()
+        }
+
+        override fun onWifiStatus(text: String) {
+            if (text == wifiStatusText) return
+            wifiStatusText = text
+            if (text.contains("已连接") || text.contains("失败") || text.contains("未找到")) {
+                stopWifiPolling()
+            }
+            publishSnapshot()
+        }
+    }
+
+    private val controlListener = object : FocStimListener {
+        override fun onConnected() {}
+        override fun onRunning() {}
+        override fun onStopped(reason: String?) {
+            if (controlDevice == null) return
+            controlDevice = null
+            if (device == null) bleSessionAdapter = null
+            publishSnapshot()
+        }
+
+        override fun onDeviceVolume(volume: Float) {}
+        override fun onSignalStats(transformer: Float, voltage: Float) {}
+        override fun onSkinResistance(a: ComplexNumber, b: ComplexNumber, c: ComplexNumber, d: ComplexNumber) {}
+        override fun onBattery(soc: Float) {}
+        override fun onDebug(message: String) {}
+        override fun onFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String) {
+            handleFirmwareVersion(major, minor, revision, branch)
+        }
+
+        override fun onCapabilities(threePhase: Boolean, fourPhase: Boolean, battery: Boolean, deviceVolume: Boolean, lsm6dsox: Boolean) {
+            handleCapabilities(threePhase, fourPhase, battery, deviceVolume, lsm6dsox)
+        }
+
+        override fun onImuSensitivity(accSensitivity: Float, gyrSensitivity: Float) {
+            handleImuSensitivity(accSensitivity, gyrSensitivity)
+        }
+    }
+
+    private fun handleFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String) {
+        firmwareVersion = com.restim.mobile.proto.FirmwareVersion(major, minor, revision, branch)
+    }
+
+    private fun handleCapabilities(
+        threePhase: Boolean,
+        fourPhase: Boolean,
+        battery: Boolean,
+        deviceVolume: Boolean,
+        lsm6dsox: Boolean,
+    ) {
+        capabilities = com.restim.mobile.proto.Capabilities(
+            threephase = threePhase,
+            fourphase = fourPhase,
+            battery = battery,
+            deviceVolume = deviceVolume,
+            maximumWaveformAmplitudeAmps = 0.2f,
+            lsm6dsox = lsm6dsox,
+        )
+    }
+
+    private fun handleImuSensitivity(accSensitivity: Float, gyrSensitivity: Float) {
+        imuSensitivity = com.restim.mobile.proto.ImuSensitivity(
+            accSensitivity = accSensitivity,
+            gyrSensitivity = gyrSensitivity,
+        )
+    }
+
+    fun setWifiCredentials(ssidIn: String, passwordIn: String) {
+        engineHandler.post {
+            val ssid = ssidIn.trim()
+            val password = passwordIn
+            if (ssid.isEmpty()) {
+                wifiMessage = appContext.getString(R.string.wifi_ssid_empty)
+                publishSnapshot()
+                return@post
+            }
+            if (ssid.toByteArray(Charsets.UTF_8).size > 32) {
+                wifiMessage = appContext.getString(R.string.wifi_ssid_too_long)
+                publishSnapshot()
+                return@post
+            }
+            if (password.toByteArray(Charsets.UTF_8).size > 64) {
+                wifiMessage = appContext.getString(R.string.wifi_password_too_long)
+                publishSnapshot()
+                return@post
+            }
+            val dev = activeRpcDevice()
+            if (dev == null) {
+                wifiMessage = appContext.getString(R.string.wifi_not_connected)
+                publishSnapshot()
+                return@post
+            }
+            lastWifiSsid = ssid
+            wifiMessage = appContext.getString(R.string.wifi_sending)
+            publishSnapshot()
+            dev.requestWifiSet(ssid, password) { ok, err ->
+                wifiMessage = if (ok) {
+                    appContext.getString(R.string.wifi_send_ok)
+                    // 下发成功后立即尝试读取设备 IP 并保存
+                    engineHandler.post {
+                        val ipDev = activeRpcDevice()
+                        if (ipDev != null) {
+                            wifiMessage = appContext.getString(R.string.wifi_reading_ip)
+                            publishSnapshot()
+                            ipDev.requestWifiIp { deviceIp, readErr ->
+                                if (readErr == null && deviceIp != null && deviceIp != 0) {
+                                    val savedIp = formatIp(deviceIp)
+                                    this.ip = savedIp
+                                    saveSoon()
+                                    mainHandler.post { for (l in listeners) l.onConfigChanged() }
+                                }
+                                if (readErr != null) {
+                                    wifiMessage = appContext.getString(R.string.wifi_ip_read_failed_fmt, readErr)
+                                } else if (deviceIp == null || deviceIp == 0) {
+                                    wifiMessage = appContext.getString(R.string.wifi_ip_none)
+                                } else {
+                                    wifiMessage = appContext.getString(R.string.wifi_ip_read_ok)
+                                }
+                                publishSnapshot()
+                            }
+                        }
+                    }
+                    ""
+                } else {
+                    appContext.getString(R.string.wifi_send_failed_fmt, err ?: "")
+                }
+                if (ok) startWifiStatusPolling()
+                saveSoon()
+                publishSnapshot()
+            }
+        }
+    }
+
+    fun requestWifiIp() {
+        engineHandler.post {
+            val dev = activeRpcDevice()
+            if (dev == null) {
+                wifiMessage = appContext.getString(R.string.wifi_not_connected)
+                publishSnapshot()
+                return@post
+            }
+            wifiMessage = appContext.getString(R.string.wifi_reading_ip)
+            publishSnapshot()
+            dev.requestWifiIp { ip, err ->
+                if (err != null) {
+                    wifiMessage = appContext.getString(R.string.wifi_ip_read_failed_fmt, err)
+                } else if (ip == null || ip == 0) {
+                    wifiIpText = null
+                    wifiMessage = appContext.getString(R.string.wifi_ip_none)
+                } else {
+                    val text = formatIp(ip)
+                    this.ip = text
+                    wifiIpText = text
+                    wifiMessage = appContext.getString(R.string.wifi_ip_read_ok)
+                    saveSoon()
+                }
+                publishSnapshot()
+            }
+        }
+    }
+
+    fun refreshWifiStatus() {
+        engineHandler.post {
+            if (bleLink.isConnected) bleLink.readWifiStatus()
+        }
+    }
+
+    private fun activeRpcDevice(): FocStimDevice? = device ?: controlDevice
+
+    private fun formatIp(ip: Int): String {
+        val a = (ip ushr 24) and 0xFF
+        val b = (ip ushr 16) and 0xFF
+        val c = (ip ushr 8) and 0xFF
+        val d = ip and 0xFF
+        return "$a.$b.$c.$d"
+    }
+
+    private fun startWifiStatusPolling() {
+        wifiPollToken++
+        val token = wifiPollToken
+        wifiPollRemaining = 20
+        scheduleWifiPoll(token)
+    }
+
+    private fun scheduleWifiPoll(token: Int) {
+        if (token != wifiPollToken) return
+        if (wifiPollRemaining <= 0) return
+        wifiPollRemaining--
+        if (bleLink.isConnected) bleLink.readWifiStatus()
+        engineHandler.postDelayed({
+            if (token == wifiPollToken) scheduleWifiPoll(token)
+        }, 1500)
+    }
+
+    fun stopWifiPolling() {
+        wifiPollToken++
+        wifiPollRemaining = 0
+    }
+
+    // ---------------- WiFi 扫描 ----------------
+
+    /** 开始扫描附近 WiFi 网络 */
+    fun startWifiScan() {
+        engineHandler.post {
+            if (state != EngineState.IDLE) return@post
+            if (wifiScanning) return@post
+            
+            wifiScanning = true
+            wifiScanDevices = emptyList()
+            
+            val manager = appContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            
+            // 监听扫描结果广播（不需要 connectionInfo）
+            val scanReceiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: android.content.Intent?) {
+                    if (intent?.action == android.net.wifi.WifiManager.SCAN_RESULTS_AVAILABLE_ACTION) {
+                        try {
+                            val results = manager.scanResults ?: return
+                            
+                            // 过滤并转换结果（只显示信号强度 >= -75dBm 的网络）
+                            val newDevices = mutableListOf<WifiScanResult>()
+                            for (result in results) {
+                                if (result.level > -75) {
+                                    try {
+                                        val ssidVal = result.SSID ?: ""
+                                        val bssidVal = result.BSSID ?: ""
+                                        newDevices.add(WifiScanResult(
+                                            ssid = if (ssidVal.isEmpty()) "未知网络" else ssidVal.removeSurrounding("\""),
+                                            bssid = bssidVal,
+                                            rssi = result.level,
+                                            frequency = result.frequency
+                                        ))
+                                    } catch (e: Exception) {
+                                        // 跳过无法访问的字段
+                                    }
+                                }
+                            }
+                            
+                            // 按信号强度排序，最多显示 20 个
+                            wifiScanDevices = newDevices.sortedByDescending { it.rssi }.take(20)
+                            publishSnapshot()
+                        } catch (e: Exception) {}
+                    }
+                }
+            }
+            
+            try {
+                val intentFilter = android.content.IntentFilter(android.net.wifi.WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+                appContext.registerReceiver(scanReceiver, intentFilter)
+                
+                // 扫描完成后取消注册（超时或手动停止）
+                engineHandler.postDelayed({
+                    try { appContext.unregisterReceiver(scanReceiver) } catch (e: Exception) {}
+                    wifiScanning = false
+                    publishSnapshot()
+                }, 5000)
+                
+                // 开始扫描
+                manager.startScan()
+            } catch (e: SecurityException) {
+                // 权限不足，直接停止扫描
+                engineHandler.post {
+                    wifiScanning = false
+                    publishSnapshot()
+                }
+            } catch (e: Exception) {
+                engineHandler.post {
+                    wifiScanning = false
+                    publishSnapshot()
+                }
+            }
+        }
+    }
+
+    /** 停止 WiFi 扫描 */
+    fun stopWifiScan() {
+        engineHandler.post {
+            wifiScanning = false
+            publishSnapshot()
         }
     }
 
@@ -421,6 +938,11 @@ class RestimEngine(context: Context) {
             device = null
             algorithm = null
             volume.setPlayState(false)
+            val wasBle = bleSessionAdapter != null
+            bleSessionAdapter = null
+            if (wasBle && connectionMode == ConnectionMode.BLE && bleLink.isConnected) {
+                engineHandler.post { startControlSessionIfNeeded() }
+            }
             publishSnapshot()
         }
 
@@ -453,25 +975,15 @@ class RestimEngine(context: Context) {
         }
 
         override fun onFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String) {
-            firmwareVersion = com.restim.mobile.proto.FirmwareVersion(major, minor, revision, branch)
+            handleFirmwareVersion(major, minor, revision, branch)
         }
 
         override fun onCapabilities(threePhase: Boolean, fourPhase: Boolean, battery: Boolean, deviceVolume: Boolean, lsm6dsox: Boolean) {
-            capabilities = com.restim.mobile.proto.Capabilities(
-                threephase = threePhase,
-                fourphase = fourPhase,
-                battery = battery,
-                deviceVolume = deviceVolume,
-                maximumWaveformAmplitudeAmps = 0.2f, // 默认值
-                lsm6dsox = lsm6dsox,
-            )
+            handleCapabilities(threePhase, fourPhase, battery, deviceVolume, lsm6dsox)
         }
 
         override fun onImuSensitivity(accSensitivity: Float, gyrSensitivity: Float) {
-            imuSensitivity = com.restim.mobile.proto.ImuSensitivity(
-                accSensitivity = accSensitivity,
-                gyrSensitivity = gyrSensitivity,
-            )
+            handleImuSensitivity(accSensitivity, gyrSensitivity)
         }
 
         override fun onImuData(
@@ -712,6 +1224,16 @@ class RestimEngine(context: Context) {
             pressureSource = pressureSource,
             civetState = civetState,
             civetBattery = civetBattery,
+            connectionMode = connectionMode,
+            bleState = bleState,
+            bleScanning = bleScanning,
+            bleDevices = if (connectionMode == ConnectionMode.BLE) bleLink.devices() else emptyList(),
+            bleDeviceAddress = bleDeviceAddress,
+            bleDeviceName = bleDeviceName,
+            wifiStatusText = wifiStatusText,
+            wifiIpText = wifiIpText,
+            wifiMessage = wifiMessage,
+            wifiScanningDevices = wifiScanDevices,
         )
         mainHandler.post {
             for (l in listeners) l.onSnapshot(snapshot)
@@ -733,6 +1255,10 @@ class RestimEngine(context: Context) {
     private fun saveAll() {
         val e = prefs.edit()
         e.putString("focstim_ip", ip)
+        e.putInt("connection_mode", connectionMode)
+        e.putString("ble_device_address", bleDeviceAddress)
+        e.putString("ble_device_name", bleDeviceName)
+        e.putString("wifi_last_ssid", lastWifiSsid)
         e.putInt("device_mode", config.mode.ordinal)
         e.putFloat("device_config_min_freq", config.minFrequency.toFloat())
         e.putFloat("device_config_max_freq", config.maxFrequency.toFloat())
