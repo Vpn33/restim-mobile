@@ -373,6 +373,24 @@ fun buildThreePhaseCalibrationPanel(ctx: Context, engine: RestimEngine): Panel {
     mapSection.addView(arcStartRow)
     mapSection.addView(arcLengthRow)
     mapSection.addView(invertRow)
+    
+    // 重置映射到边缘参数到默认值（起点=0°, 长度=200°, 不反转）
+    val resetMapButton = Button(ctx).apply {
+        text = ctx.getString(R.string.reset)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        setOnClickListener {
+            engine.update {
+                engine.axes.mapToEdgeStart.add(0.0)
+                engine.axes.mapToEdgeLength.add(200.0)
+                engine.axes.mapToEdgeInvert.set(0.0)  // ConstantAxis.set() 接受 Double
+            }
+            arcStartRow.setValueExternal(0.0, precise = true)
+            arcLengthRow.setValueExternal(200.0, precise = true)
+            invertRow.setCheckedExternal(false)
+        }
+    }
+    mapSection.addView(resetMapButton)
+
     adjustCard.addView(mapSection)
 
     updateSectionVisibility = {
@@ -497,7 +515,9 @@ class PulsePanelBuilder(private val ctx: Context, private val engine: RestimEngi
     private val randomRow: SliderRow
     private val riseRow: SliderRow
     private val dutyInfo: TextView
-    private var burstGapEnabled: Boolean = engine.axes.enableBurstGap.lastValue() > 0.5
+    private lateinit var burstGapEnabledRow: CheckRow
+
+    private var burstGapEnabled = engine.axes.enableBurstGap.lastValue() > 0.5
 
     init {
         val root = ctx.verticalLayout()
@@ -554,6 +574,37 @@ class PulsePanelBuilder(private val ctx: Context, private val engine: RestimEngi
             },
         )
         card.addView(riseRow)
+
+        burstGapEnabledRow = CheckRow(ctx, ctx.getString(R.string.use_burst_gap), burstGapEnabled) { checked ->
+            burstGapEnabled = checked
+            updatePulseFreqLabel()
+            refresh()
+        }
+        card.addView(burstGapEnabledRow)
+
+        // 重置脉冲参数到默认值（载波=700Hz, 脉冲=70Hz, 宽度=5μs, 随机=10%, 上升=10）
+        // 参考：restim-master/qt_ui/settings.py lines 41-45
+        val resetButton = Button(ctx).apply {
+            text = ctx.getString(R.string.reset)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setOnClickListener {
+                engine.update {
+                    engine.axes.carrierFrequency.set(700.0)
+                    engine.axes.pulseFrequency.set(70.0)
+                    engine.axes.pulseWidth.set(5.0)
+                    engine.axes.pulseIntervalRandom.set(10.0 / 100.0)  // 原版是百分比，需要转换为小数
+                    engine.axes.pulseRiseTime.set(10.0)
+                    engine.axes.enableBurstGap.set(if (burstGapEnabled) 1.0 else 0.0)
+                }
+                carrierRow.setValueExternal(700.0, precise = true)
+                pulseFreqRow.setValueExternal(70.0, precise = true)
+                pulseWidthRow.setValueExternal(5.0, precise = true)
+                randomRow.setValueExternal(10.0, precise = true)  // UI 显示百分比
+                riseRow.setValueExternal(10.0, precise = true)
+                burstGapEnabledRow.setCheckedExternal(burstGapEnabled)
+            }
+        }
+        card.addView(resetButton)
 
         dutyInfo = ctx.textView("", 13f, true, Palette.PRIMARY)
         card.addView(dutyInfo)
