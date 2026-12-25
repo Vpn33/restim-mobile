@@ -175,11 +175,31 @@ fun buildThreePhaseCalibrationPanel(ctx: Context, engine: RestimEngine): Panel {
         onChange = { v -> engine.update { engine.axes.calCenter.add(centerReductionToCalib(v)) } },
     )
     calCard.addView(centerReductionRow)
+    
+    // 重置三相校准到默认值（中性/右电极=0dB, 中心衰减=-60.4%）
     val centerResetButton = Button(ctx).apply {
         text = ctx.getString(R.string.reset)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         setOnClickListener {
-            centerReductionRow.setValueAndNotify(centerCalibToReduction(-0.604))
+            // 直接设置轴的值到默认值
+            engine.update {
+                engine.axes.calNeutral.add(0.0)
+                engine.axes.calRight.add(0.0)
+                engine.axes.calCenter.add(com.restim.mobile.math.centerReductionToCalib(-0.604))
+            }
+            // 更新经典模式控件（中性/右电极）
+            neutralRow.setValueExternal(0.0, precise = true)
+            rightRow.setValueExternal(0.0, precise = true)
+            // 直接设置中心衰减行的值为 -60.4%，确保所有模式下都能立即看到效果
+            centerReductionRow.setValueExternal(-60.4, precise = true)
+            
+            // 更新现代模式控件（A/B/C），如果可见的话
+            if (modernSection.visibility == View.VISIBLE || !classicSection.visibility.equals(View.GONE)) {
+                val udLr = udLrToIntensityRatio(0.0, 0.0)
+                aRow.setValueExternal(ratioToDb(udLr[0]), precise = true)
+                bRow.setValueExternal(ratioToDb(udLr[1]), precise = true)
+                cRow.setValueExternal(ratioToDb(udLr[2]), precise = true)
+            }
         }
     }
     calCard.addView(
@@ -394,6 +414,13 @@ fun buildFourPhaseCalibrationPanel(ctx: Context, engine: RestimEngine): Panel {
     val root = ctx.verticalLayout()
     val card = ctx.makeCard(ctx.getString(R.string.calibration_title))
 
+    // 保存行引用，用于重置功能
+    lateinit var aRow: SliderRow
+    lateinit var bRow: SliderRow
+    lateinit var cRow: SliderRow
+    lateinit var dRow: SliderRow
+    lateinit var centerRow: SliderRow
+    
     val cal4Rows: List<Pair<SliderRow, Double>> = listOf(
         SliderRow(
             ctx, ctx.getString(R.string.a_power_db), -10.0, 10.0, 0.1, 2, "", engine.axes.cal4A.lastValue(),
@@ -414,20 +441,41 @@ fun buildFourPhaseCalibrationPanel(ctx: Context, engine: RestimEngine): Panel {
     )
     for ((row, initial) in cal4Rows) {
         row.setValueExternal(initial, precise = true)
+        when (row) {
+            cal4Rows[0].first -> aRow = row
+            cal4Rows[1].first -> bRow = row
+            cal4Rows[2].first -> cRow = row
+            cal4Rows[3].first -> dRow = row
+        }
         card.addView(row)
     }
 
-    val centerRow = SliderRow(
+    centerRow = SliderRow(
         ctx, ctx.getString(R.string.center_reduction_label), 0.0, 20.0, 0.1, 1, " %",
         engine.axes.cal4CenterReduction.lastValue() * 100.0,
         onChange = { v -> engine.update { engine.axes.cal4CenterReduction.set(v / 100.0) } },
     )
     centerRow.setValueExternal(engine.axes.cal4CenterReduction.lastValue() * 100.0, precise = true)
     card.addView(centerRow)
+    
+    // 重置四相校准到默认值（ABCD=0, 中心衰减=7%）
     val resetButton = Button(ctx).apply {
         text = ctx.getString(R.string.reset)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        setOnClickListener { centerRow.setValueAndNotify(0.07 * 100.0) }
+        setOnClickListener {
+            engine.update {
+                engine.axes.cal4A.set(0.0)
+                engine.axes.cal4B.set(0.0)
+                engine.axes.cal4C.set(0.0)
+                engine.axes.cal4D.set(0.0)
+                engine.axes.cal4CenterReduction.set(0.07)
+            }
+            aRow.setValueExternal(0.0, precise = true)
+            bRow.setValueExternal(0.0, precise = true)
+            cRow.setValueExternal(0.0, precise = true)
+            dRow.setValueExternal(0.0, precise = true)
+            centerRow.setValueExternal(0.07 * 100.0, precise = true)
+        }
     }
     card.addView(
         resetButton,
