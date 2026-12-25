@@ -48,7 +48,10 @@ class DeviceStatsPanel @JvmOverloads constructor(
         addView(rowVoltage)
 
         addView(context.textView(context.getString(R.string.skin_resistance), 14f, true, 0xFF37474F.toInt()).apply {
-            setPadding(0, context.dpPx(6f), 0, context.dpPx(4f))
+            setPadding(0, context.dpPx(6f), 0, context.dpPx(2f))
+        })
+        addView(context.textView(context.getString(R.string.tooltip_skin_resistance), 11f, false, Palette.TEXT_DIM).apply {
+            setPadding(0, context.dpPx(2f), 0, context.dpPx(6f))
         })
 
         val colRow = context.horizontalLayout()
