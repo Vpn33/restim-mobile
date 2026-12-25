@@ -18,18 +18,20 @@ import android.widget.TextView
 import com.restim.mobile.R
 import com.restim.mobile.engine.RestimEngine
 import com.restim.mobile.engine.UiSnapshot
+import com.restim.mobile.math.Clock
 import com.restim.mobile.math.clip
 import com.restim.mobile.sensor.CivetBleSensor
 import com.restim.mobile.sensor.PressureSource
 import com.restim.mobile.sensor.SensorNode
 import java.util.Locale
 
-/** 传感器面板用的数字输入行（对应原版 pyqtgraph SpinBox）。 */
+/** 传感器面板用的数字输入行（对应原版 pyqtgraph SpinBox），可附带帮助说明。 */
 class SensorNumberRow(
     context: Context,
     label: String,
     initial: Double,
     suffix: String,
+    helpText: String? = null,
     onChange: (Double) -> Unit,
 ) : LinearLayout(context) {
     private val edit: EditText
@@ -37,11 +39,16 @@ class SensorNumberRow(
         private set
 
     init {
-        orientation = HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
+        orientation = VERTICAL
         layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         setPadding(0, context.dpPx(2f), 0, context.dpPx(2f))
-        addView(context.textView(label, 13f), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val row = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        row.addView(context.textView(label, 13f), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         edit = EditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or
                 InputType.TYPE_NUMBER_FLAG_DECIMAL or
@@ -51,12 +58,20 @@ class SensorNumberRow(
             setSelection(text.length)
             layoutParams = LayoutParams(context.dpPx(112f), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
-        addView(edit)
+        row.addView(edit)
         if (suffix.isNotEmpty()) {
-            addView(context.textView(suffix, 12f, false, Palette.TEXT_DIM).apply {
+            row.addView(context.textView(suffix, 12f, false, Palette.TEXT_DIM).apply {
                 setPadding(context.dpPx(4f), 0, 0, 0)
             })
         }
+        addView(row)
+
+        if (helpText != null) {
+            addView(context.textView(helpText, 11f, false, Palette.TEXT_DIM).apply {
+                setPadding(0, context.dpPx(1f), 0, context.dpPx(2f))
+            })
+        }
+
         edit.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -101,6 +116,7 @@ fun buildSensorsPanel(
         0.0, 100.0, 1.0, 0, " %",
         engine.axes.sensorSuppression.lastValue() * 100.0,
         onChange = { v -> engine.setSensorSuppression(v) },
+        helpText = ctx.getString(R.string.tooltip_sensor_suppression),
     )
     globalCard.addView(suppressionRow)
     val suppressionInfo = ctx.textView("", 12f, false, Palette.TEXT_DIM).apply {
@@ -116,6 +132,9 @@ fun buildSensorsPanel(
 
     globalCard.addView(ctx.textView(ctx.getString(R.string.pressure_source), 13f, true).apply {
         setPadding(0, ctx.dpPx(6f), 0, ctx.dpPx(2f))
+    })
+    globalCard.addView(ctx.textView(ctx.getString(R.string.tooltip_pressure_source), 11f, false, Palette.TEXT_DIM).apply {
+        setPadding(0, 0, 0, ctx.dpPx(2f))
     })
     val rbDevice = RadioButton(ctx).apply {
         id = View.generateViewId()
@@ -167,6 +186,16 @@ fun buildSensorsPanel(
     }
     root.addView(globalCard)
 
+    // ---------------- 分组标题 ----------------
+    fun groupHeader(title: String, description: String) {
+        val card = ctx.makeCard(null)
+        card.addView(ctx.textView(title, 14f, true, Palette.PRIMARY))
+        card.addView(ctx.textView(description, 11f, false, Palette.TEXT_DIM).apply {
+            setPadding(0, ctx.dpPx(2f), 0, 0)
+        })
+        root.addView(card)
+    }
+
     // ---------------- 节点卡片 ----------------
     fun sectionLabel(text: String): TextView =
         ctx.textView(text, 12f, true, Palette.TEXT_DIM).apply {
@@ -181,6 +210,7 @@ fun buildSensorsPanel(
     fun nodeCard(
         node: SensorNode,
         title: String,
+        helpText: String? = null,
         live: (UiSnapshot) -> String,
         fill: (LinearLayout) -> Unit,
     ) {
@@ -194,6 +224,11 @@ fun buildSensorsPanel(
             setOnCheckedChangeListener { _, checked -> engine.update { node.enabled = checked } }
         }
         card.addView(check)
+        if (helpText != null) {
+            card.addView(ctx.textView(helpText, 11f, false, Palette.TEXT_DIM).apply {
+                setPadding(ctx.dpPx(4f), 0, 0, ctx.dpPx(2f))
+            })
+        }
         val liveView = ctx.textView("", 12f, false, Palette.PRIMARY).apply {
             setPadding(0, 0, 0, ctx.dpPx(2f))
         }
@@ -208,35 +243,59 @@ fun buildSensorsPanel(
         labelRes: Int,
         suffix: String,
         initial: Double,
+        helpTextRes: Int? = null,
         onChange: (Double) -> Unit,
     ) {
-        card.addView(SensorNumberRow(ctx, ctx.getString(labelRes), initial, suffix) { v -> onChange(v) })
+        val help = helpTextRes?.let { ctx.getString(it) }
+        card.addView(SensorNumberRow(ctx, ctx.getString(labelRes), initial, suffix, help) { v -> onChange(v) })
     }
+
+    fun addChart(
+        card: LinearLayout,
+        titleRes: Int,
+        unit: String,
+        sample: (UiSnapshot) -> Double,
+    ) {
+        val chart = LineChartView(ctx)
+        chart.configure(ctx.getString(titleRes), unit)
+        chart.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ctx.dpPx(120f)
+        ).apply {
+            setMargins(0, ctx.dpPx(8f), 0, 0)
+        }
+        card.addView(chart)
+        updaters.add { snap -> chart.addSample(Clock.now(), sample(snap)) }
+    }
+
+    // ---------------- IMU ----------------
+    groupHeader(ctx.getString(R.string.sensor_group_imu), ctx.getString(R.string.sensor_group_imu_desc))
 
     // 1. IMU hip thrust
     nodeCard(
         sensors.hipThrust,
         ctx.getString(R.string.sensor_imu_hipthrust),
+        helpText = ctx.getString(R.string.tooltip_sensor_imu_hipthrust),
         live = { snap ->
             ctx.getString(R.string.sensor_live_position_fmt, snap.sensorLive.imuPosition, snap.sensorLive.imuVelocity)
         },
         fill = { card ->
             val node = sensors.hipThrust
             card.addView(sectionLabel(ctx.getString(R.string.sensor_group_movement)))
-            addNumber(card, R.string.sensor_position_amplitude, "m", node.position) { v ->
+            addNumber(card, R.string.sensor_position_amplitude, "m", node.position, R.string.tooltip_sensor_position_amplitude) { v ->
                 engine.update { node.position = v.coerceAtLeast(0.0) }
             }
-            addNumber(card, R.string.sensor_alpha_amplitude, "", node.alpha) { v ->
+            addNumber(card, R.string.sensor_alpha_amplitude, "", node.alpha, R.string.tooltip_sensor_alpha_amplitude) { v ->
                 engine.update { node.alpha = v }
             }
-            addNumber(card, R.string.sensor_position_volume, "%", node.positionVolume) { v ->
+            addNumber(card, R.string.sensor_position_volume, "%", node.positionVolume, R.string.tooltip_sensor_position_volume) { v ->
                 engine.update { node.positionVolume = clip(v, -100.0, 100.0) }
             }
             card.addView(sectionLabel(ctx.getString(R.string.sensor_group_velocity)))
-            addNumber(card, R.string.sensor_velocity_amplitude, "m/s", node.velocity) { v ->
+            addNumber(card, R.string.sensor_velocity_amplitude, "m/s", node.velocity, R.string.tooltip_sensor_velocity_amplitude) { v ->
                 engine.update { node.velocity = v.coerceAtLeast(0.0) }
             }
-            addNumber(card, R.string.sensor_velocity_volume, "%", node.velocityVolume) { v ->
+            addNumber(card, R.string.sensor_velocity_volume, "%", node.velocityVolume, R.string.tooltip_sensor_velocity_volume) { v ->
                 engine.update { node.velocityVolume = clip(v, -100.0, 100.0) }
             }
         },
@@ -246,47 +305,52 @@ fun buildSensorsPanel(
     nodeCard(
         sensors.imuVelocity,
         ctx.getString(R.string.sensor_imu_velocity),
+        helpText = ctx.getString(R.string.tooltip_sensor_imu_velocity),
         live = { snap ->
             ctx.getString(R.string.sensor_live_gyro_fmt, snap.sensorLive.imuGyroDps) +
                 " · " + suppressedNote(sensors.imuVelocity.volumeChange, snap)
         },
         fill = { card ->
             val node = sensors.imuVelocity
-            addNumber(card, R.string.sensor_threshold, "deg/s", node.threshold) { v ->
+            addNumber(card, R.string.sensor_threshold, "deg/s", node.threshold, R.string.tooltip_sensor_threshold) { v ->
                 engine.update { node.threshold = v }
             }
-            addNumber(card, R.string.sensor_threshold_range, "deg/s", node.range) { v ->
+            addNumber(card, R.string.sensor_threshold_range, "deg/s", node.range, R.string.tooltip_sensor_threshold_range) { v ->
                 engine.update { node.range = v.coerceAtLeast(0.0) }
             }
-            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange, R.string.tooltip_sensor_volume_change) { v ->
                 engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
             }
-            addNumber(card, R.string.sensor_decay, "s", node.decay) { v ->
+            addNumber(card, R.string.sensor_decay, "s", node.decay, R.string.tooltip_sensor_decay) { v ->
                 engine.update { node.decay = v.coerceAtLeast(0.0) }
             }
         },
     )
 
+    // ---------------- AS5311 ----------------
+    groupHeader(ctx.getString(R.string.sensor_group_as5311), ctx.getString(R.string.sensor_group_as5311_desc))
+
     // 3. AS5311 absolute
     nodeCard(
         sensors.as5311Absolute,
         ctx.getString(R.string.sensor_as5311_absolute),
+        helpText = ctx.getString(R.string.tooltip_sensor_as5311_absolute),
         live = { snap ->
             ctx.getString(R.string.sensor_live_position_fmt2, snap.sensorLive.as5311Position) +
                 " · " + suppressedNote(sensors.as5311Absolute.volumeChange, snap)
         },
         fill = { card ->
             val node = sensors.as5311Absolute
-            addNumber(card, R.string.sensor_threshold, "m", node.threshold) { v ->
+            addNumber(card, R.string.sensor_threshold, "m", node.threshold, R.string.tooltip_sensor_threshold) { v ->
                 engine.update { node.threshold = v }
             }
-            addNumber(card, R.string.sensor_threshold_range, "m", node.range) { v ->
+            addNumber(card, R.string.sensor_threshold_range, "m", node.range, R.string.tooltip_sensor_threshold_range) { v ->
                 engine.update { node.range = v.coerceAtLeast(0.0) }
             }
-            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange, R.string.tooltip_sensor_volume_change) { v ->
                 engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
             }
-            addNumber(card, R.string.sensor_decay, "s", node.decay) { v ->
+            addNumber(card, R.string.sensor_decay, "s", node.decay, R.string.tooltip_sensor_decay) { v ->
                 engine.update { node.decay = v.coerceAtLeast(0.0) }
             }
         },
@@ -296,24 +360,25 @@ fun buildSensorsPanel(
     nodeCard(
         sensors.as5311HighPass,
         ctx.getString(R.string.sensor_as5311_highpass),
+        helpText = ctx.getString(R.string.tooltip_sensor_as5311_highpass),
         live = { snap ->
             ctx.getString(R.string.sensor_live_position_fmt2, snap.sensorLive.as5311HighPass) +
                 " · " + suppressedNote(sensors.as5311HighPass.volumeChange, snap)
         },
         fill = { card ->
             val node = sensors.as5311HighPass
-            addNumber(card, R.string.sensor_threshold, "m", node.threshold) { v ->
+            addNumber(card, R.string.sensor_threshold, "m", node.threshold, R.string.tooltip_sensor_threshold) { v ->
                 engine.update { node.threshold = v }
             }
-            addNumber(card, R.string.sensor_threshold_range, "m", node.range) { v ->
+            addNumber(card, R.string.sensor_threshold_range, "m", node.range, R.string.tooltip_sensor_threshold_range) { v ->
                 engine.update { node.range = v.coerceAtLeast(0.0) }
             }
-            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange, R.string.tooltip_sensor_volume_change) { v ->
                 engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
             }
             card.addView(CheckRow(ctx, ctx.getString(R.string.sensor_absolute), node.absolute, onChange = { checked ->
                 engine.update { node.absolute = checked }
-            }))
+            }, helpText = ctx.getString(R.string.tooltip_sensor_absolute)))
         },
     )
 
@@ -321,48 +386,56 @@ fun buildSensorsPanel(
     nodeCard(
         sensors.as5311Velocity,
         ctx.getString(R.string.sensor_as5311_velocity),
+        helpText = ctx.getString(R.string.tooltip_sensor_as5311_velocity),
         live = { snap ->
             ctx.getString(R.string.sensor_live_velocity_fmt, snap.sensorLive.as5311Velocity) +
                 " · " + suppressedNote(sensors.as5311Velocity.volumeChange, snap)
         },
         fill = { card ->
             val node = sensors.as5311Velocity
-            addNumber(card, R.string.sensor_threshold, "m/s", node.threshold) { v ->
+            addNumber(card, R.string.sensor_threshold, "m/s", node.threshold, R.string.tooltip_sensor_threshold) { v ->
                 engine.update { node.threshold = v }
             }
-            addNumber(card, R.string.sensor_threshold_range, "m/s", node.range) { v ->
+            addNumber(card, R.string.sensor_threshold_range, "m/s", node.range, R.string.tooltip_sensor_threshold_range) { v ->
                 engine.update { node.range = v.coerceAtLeast(0.0) }
             }
-            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange, R.string.tooltip_sensor_volume_change) { v ->
                 engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
             }
-            addNumber(card, R.string.sensor_decay, "s", node.decay) { v ->
+            addNumber(card, R.string.sensor_decay, "s", node.decay, R.string.tooltip_sensor_decay) { v ->
                 engine.update { node.decay = v.coerceAtLeast(0.0) }
             }
             card.addView(CheckRow(ctx, ctx.getString(R.string.sensor_absolute), node.absolute, onChange = { checked ->
                 engine.update { node.absolute = checked }
-            }))
+            }, helpText = ctx.getString(R.string.tooltip_sensor_absolute)))
         },
     )
+
+    // ---------------- 压力 ----------------
+    groupHeader(ctx.getString(R.string.sensor_group_pressure), ctx.getString(R.string.sensor_group_pressure_desc))
 
     // 6. Pressure absolute
     nodeCard(
         sensors.pressureAbsolute,
         ctx.getString(R.string.sensor_pressure_absolute),
+        helpText = ctx.getString(R.string.tooltip_sensor_pressure_absolute),
         live = { snap ->
-            ctx.getString(R.string.sensor_live_pressure_fmt, snap.sensorLive.pressurePa) +
+            ctx.getString(R.string.sensor_live_pressure_fmt, snap.sensorLive.pressurePa / 1000.0) +
                 " · " + suppressedNote(sensors.pressureAbsolute.volumeChange, snap)
         },
         fill = { card ->
             val node = sensors.pressureAbsolute
-            addNumber(card, R.string.sensor_threshold, "Pa", node.threshold) { v ->
-                engine.update { node.threshold = v }
+            addNumber(card, R.string.sensor_threshold, "kPa", node.threshold / 1000.0, R.string.tooltip_sensor_threshold) { v ->
+                engine.update { node.threshold = v * 1000.0 }
             }
-            addNumber(card, R.string.sensor_threshold_range, "Pa", node.range) { v ->
-                engine.update { node.range = v.coerceAtLeast(0.0) }
+            addNumber(card, R.string.sensor_threshold_range, "kPa", node.range / 1000.0, R.string.tooltip_sensor_threshold_range) { v ->
+                engine.update { node.range = (v * 1000.0).coerceAtLeast(0.0) }
             }
-            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
+            addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange, R.string.tooltip_sensor_volume_change) { v ->
                 engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
+            }
+            addChart(card, R.string.sensor_chart_pressure, "kPa") { snap ->
+                snap.sensorLive.pressurePa / 1000.0
             }
         },
     )
@@ -371,6 +444,7 @@ fun buildSensorsPanel(
     nodeCard(
         sensors.pressureDepletion,
         ctx.getString(R.string.sensor_pressure_depletion),
+        helpText = ctx.getString(R.string.tooltip_sensor_pressure_depletion),
         live = { snap ->
             ctx.getString(
                 R.string.sensor_live_depletion_fmt,
@@ -380,14 +454,20 @@ fun buildSensorsPanel(
         },
         fill = { card ->
             val node = sensors.pressureDepletion
-            addNumber(card, R.string.sensor_arousal_threshold, "Pa", node.arousalThreshold) { v ->
+            addNumber(card, R.string.sensor_arousal_threshold, "Pa", node.arousalThreshold, R.string.tooltip_sensor_arousal_threshold) { v ->
                 engine.update { node.arousalThreshold = v.coerceAtLeast(1.0) }
             }
-            addNumber(card, R.string.sensor_ramp_time, "s", node.rampTime) { v ->
+            addNumber(card, R.string.sensor_ramp_time, "s", node.rampTime, R.string.tooltip_sensor_ramp_time) { v ->
                 engine.update { node.rampTime = v.coerceIn(1.0, 10000.0) }
             }
-            addNumber(card, R.string.sensor_start_volume, "%", node.startVolume) { v ->
+            addNumber(card, R.string.sensor_start_volume, "%", node.startVolume, R.string.tooltip_sensor_start_volume) { v ->
                 engine.update { node.startVolume = v.coerceIn(0.0, 100.0) }
+            }
+            addChart(card, R.string.sensor_chart_pressure, "kPa") { snap ->
+                snap.sensorLive.pressurePa / 1000.0
+            }
+            addChart(card, R.string.sensor_chart_arousal, "kPa") { snap ->
+                snap.sensorLive.eomArousalPa / 1000.0
             }
         },
     )
