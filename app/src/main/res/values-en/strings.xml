@@ -109,8 +109,11 @@
     <string name="slow_start">Slow start</string>
     <string name="intensity_normalization">Intensity normalization</string>
     <string name="nerve_time_constant_us">Nerve time constant [µs]</string>
+    <string name="tooltip_nerve_time_constant">Available on FOC-Stim only. Time constant of the nerves.\n\nAutomatically adjusts the volume when the carrier frequency changes.\nIncrease if lower frequencies feel too strong.\ndefault = 355µs</string>
     <string name="normalize_pulse_frequency">Normalize intensity for pulse frequency</string>
+    <string name="tooltip_normalize_pulse_freq">Available on FOC-Stim only. Reduce volume at higher pulse frequencies, so intensity is independent of frequency. Uses hardcoded lookup table.</string>
     <string name="use_burst_gap">Use burst gap instead of pulse frequency</string>
+    <string name="tooltip_use_burst_gap">Available for FOC-Stim and audio. Interpret the pulse frequency axis as burst gap. This makes the subjective frequency of the signal less dependent on the carrier frequency and pulse width.</string>
     <string name="pulse_shape_title">Pulse shape</string>
 
     <!-- Details -->

@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
+import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -310,9 +311,9 @@ fun buildSensorsPanel(
             addNumber(card, R.string.sensor_volume_change, "%", node.volumeChange) { v ->
                 engine.update { node.volumeChange = clip(v, -100.0, 100.0) }
             }
-            card.addView(CheckRow(ctx, ctx.getString(R.string.sensor_absolute), node.absolute) { checked ->
+            card.addView(CheckRow(ctx, ctx.getString(R.string.sensor_absolute), node.absolute, onChange = { checked ->
                 engine.update { node.absolute = checked }
-            })
+            }))
         },
     )
 
@@ -338,9 +339,9 @@ fun buildSensorsPanel(
             addNumber(card, R.string.sensor_decay, "s", node.decay) { v ->
                 engine.update { node.decay = v.coerceAtLeast(0.0) }
             }
-            card.addView(CheckRow(ctx, ctx.getString(R.string.sensor_absolute), node.absolute) { checked ->
+            card.addView(CheckRow(ctx, ctx.getString(R.string.sensor_absolute), node.absolute, onChange = { checked ->
                 engine.update { node.absolute = checked }
-            })
+            }))
         },
     )
 

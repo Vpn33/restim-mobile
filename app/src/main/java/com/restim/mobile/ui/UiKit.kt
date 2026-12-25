@@ -100,7 +100,7 @@ fun Context.radioGroupHorizontal(): LinearLayout = horizontalLayout().apply {
 
 /** 带数值显示的滑动条行：支持内部/外部数值更新，避免拖动时被外部覆盖。 */
 class SliderRow(
-    context: Context,
+    private val context: Context,
     label: String,
     val min: Double,
     val max: Double,
@@ -109,6 +109,7 @@ class SliderRow(
     val suffix: String,
     initial: Double,
     val onChange: (Double) -> Unit,
+    helpText: String? = null,
 ) : LinearLayout(context) {
     private val labelView: TextView = context.textView(label, 13f)
     private val valueView: TextView = context.textView("", 13f, true, Palette.PRIMARY).apply {
@@ -135,10 +136,27 @@ class SliderRow(
         top.addView(labelView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         top.addView(valueView)
         addView(top)
+        
+        // 添加帮助提示文本
+        if (helpText != null) {
+            val helpTextView = context.textView(helpText, 11f, false, Palette.TEXT_DIM).apply {
+                textSize = 11f
+                setTextColor(Palette.TEXT_DIM)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(0, context.dpPx(4.0f), 0, context.dpPx(4.0f))
+                }
+            }
+            addView(helpTextView)
+        }
+        
         seekBar.max = steps
+        val ctx = this.context
         seekBar.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            context.dpPx(32f)
+            ctx.dpPx(32f)
         )
         addView(seekBar)
 
@@ -283,25 +301,94 @@ class CheckRow(
     label: String,
     initial: Boolean,
     val onChange: (Boolean) -> Unit,
-) : CheckBox(context) {
+    helpText: String? = null,
+) : LinearLayout(context) {
     private var suppress = false
 
     init {
-        text = label
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(Palette.TEXT)
-        isChecked = initial
-        setOnCheckedChangeListener { _, checked ->
+        orientation = VERTICAL
+        
+        // 添加复选框
+        val checkBox = CheckBox(context).apply {
+            text = label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(Palette.TEXT)
+            isChecked = initial
+        }
+        addView(checkBox)
+        
+        // 添加帮助提示文本（在复选框下方）
+        if (helpText != null) {
+            val helpTextView = TextView(context).apply {
+                text = helpText
+                textSize = 11f
+                setTextColor(Palette.TEXT_DIM)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(0, context.dpPx(4.0f), 0, context.dpPx(4.0f))
+                }
+            }
+            addView(helpTextView)
+        }
+        
+        // 使用复选框的监听器
+        checkBox.setOnCheckedChangeListener { _, checked ->
             if (!suppress) onChange(checked)
         }
     }
 
     fun setCheckedExternal(checked: Boolean) {
-        if (isChecked == checked) return
-        suppress = true
-        isChecked = checked
-        suppress = false
+        val checkBox = findViewWithTag<CheckBox>("checkbox")
+        if (checkBox != null) {
+            if (checkBox.isChecked == checked) return
+            suppress = true
+            checkBox.isChecked = checked
+            suppress = false
+            onChange(checked)
+        }
     }
+}
+
+/** 扩展函数：为 CheckRow 设置帮助文本（使用 apply） */
+fun CheckRow.setHelpText(context: Context, text: String?) {
+    val parentLayout = parent as? LinearLayout ?: return
+    // 移除旧的帮助文本视图（如果有）
+    for (i in parentLayout.childCount - 1 downTo 0) {
+        val child = parentLayout.getChildAt(i)
+        if (child is TextView && child.text != null && child.parent === parentLayout) {
+            val contentDesc = child.contentDescription
+            if (contentDesc?.contains("help", ignoreCase = true) == true || 
+                child.text.contains("可用", ignoreCase = true) ||
+                child.text.contains("Available", ignoreCase = true)) {
+                parentLayout.removeView(child)
+                break
+            }
+        }
+    }
+    // 添加新文本
+    if (text != null) {
+        val helpTextView = context.textView(text, 11f, false, Palette.TEXT_DIM).apply {
+            textSize = 11f
+            setTextColor(Palette.TEXT_DIM)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                setMargins(0, context.dpPx(4.0f), 0, context.dpPx(4.0f))
+            }
+        }
+        parentLayout.addView(helpTextView)
+    }
+}
+
+/** 扩展函数：简化调用（通过 receiver 的 context） */
+fun CheckRow.setHelpText(text: String?) {
+    // 从父布局获取 Context
+    val parent = parent as? LinearLayout ?: return
+    val context = parent.context
+    setHelpText(context, text)
 }
 
 /** 圆角背景辅助。 */

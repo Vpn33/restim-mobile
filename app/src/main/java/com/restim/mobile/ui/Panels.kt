@@ -228,10 +228,15 @@ fun buildThreePhaseCalibrationPanel(ctx: Context, engine: RestimEngine): Panel {
     lateinit var leftRow: SliderRow
     lateinit var rightRowLim: SliderRow
 
-    val enableRow = CheckRow(ctx, ctx.getString(R.string.enable), globalEnabled) { checked ->
-        globalEnabled = checked
-        applyTransform()
-    }
+    val enableRow = CheckRow(
+        ctx, 
+        ctx.getString(R.string.enable), 
+        globalEnabled,
+        onChange = { checked ->
+            globalEnabled = checked
+            applyTransform()
+        }
+    )
     adjustCard.addView(enableRow)
 
     val rbScale = radioButton(ctx, ctx.getString(R.string.transform_type_scale))
@@ -256,10 +261,15 @@ fun buildThreePhaseCalibrationPanel(ctx: Context, engine: RestimEngine): Panel {
             applyTransform()
         },
     )
-    val mirrorRow = CheckRow(ctx, ctx.getString(R.string.mirror), mirrorVal) { checked ->
-        mirrorVal = checked
-        applyTransform()
-    }
+    val mirrorRow = CheckRow(
+        ctx, 
+        ctx.getString(R.string.mirror), 
+        mirrorVal,
+        onChange = { checked ->
+            mirrorVal = checked
+            applyTransform()
+        }
+    )
     topRow = SliderRow(
         ctx, ctx.getString(R.string.limit_top), -1.0, 1.0, 0.1, 1, "", topVal,
         onChange = { v ->
@@ -366,10 +376,15 @@ fun buildThreePhaseCalibrationPanel(ctx: Context, engine: RestimEngine): Panel {
             applyTransform()
         },
     )
-    val invertRow = CheckRow(ctx, ctx.getString(R.string.invert_top_bottom), invertVal) { checked ->
-        invertVal = checked
-        applyTransform()
-    }
+    val invertRow = CheckRow(
+        ctx, 
+        ctx.getString(R.string.invert_top_bottom), 
+        invertVal,
+        onChange = { checked ->
+            invertVal = checked
+            applyTransform()
+        }
+    )
     mapSection.addView(arcStartRow)
     mapSection.addView(arcLengthRow)
     mapSection.addView(invertRow)
@@ -575,11 +590,16 @@ class PulsePanelBuilder(private val ctx: Context, private val engine: RestimEngi
         )
         card.addView(riseRow)
 
-        burstGapEnabledRow = CheckRow(ctx, ctx.getString(R.string.use_burst_gap), burstGapEnabled) { checked ->
-            burstGapEnabled = checked
-            updatePulseFreqLabel()
-            refresh()
-        }
+        burstGapEnabledRow = CheckRow(
+            ctx, 
+            ctx.getString(R.string.use_burst_gap), 
+            burstGapEnabled,
+            onChange = { checked ->
+                burstGapEnabled = checked
+                updatePulseFreqLabel()
+                refresh()
+            }
+        )
         card.addView(burstGapEnabledRow)
 
         // 重置脉冲参数到默认值（载波=700Hz, 脉冲=70Hz, 宽度=5μs, 随机=10%, 上升=10）
@@ -689,9 +709,14 @@ fun buildVolumePanel(
 
     // ---- 音量渐变 ----
     val rampCard = ctx.makeCard(ctx.getString(R.string.volume_ramp))
-    val rampEnableRow = CheckRow(ctx, ctx.getString(R.string.ramp_enable), engine.volume.rampEnabled) { checked ->
-        engine.update { engine.volume.rampEnabled = checked }
-    }
+    val rampEnableRow = CheckRow(
+        ctx, 
+        ctx.getString(R.string.ramp_enable), 
+        engine.volume.rampEnabled,
+        onChange = { checked ->
+            engine.update { engine.volume.rampEnabled = checked }
+        }
+    )
     rampCard.addView(rampEnableRow)
 
     // 未启用时保持控件可用，与原版一致（仅勾选状态影响计算）
@@ -751,20 +776,27 @@ fun buildVolumePanel(
         ctx, ctx.getString(R.string.nerve_time_constant_us), 0.0, 1000.0, 1.0, 0, " µs",
         engine.axes.tau.lastValue(),
         onChange = { v -> engine.update { engine.axes.tau.set(v) } },
+        helpText = ctx.getString(R.string.tooltip_nerve_time_constant)
     ))
     normCard.addView(CheckRow(
-        ctx, ctx.getString(R.string.normalize_pulse_frequency),
+        ctx, 
+        ctx.getString(R.string.normalize_pulse_frequency),
         engine.axes.enablePulseFreqAdjust.lastValue() > 0.5,
-    ) { checked ->
-        engine.update { engine.axes.enablePulseFreqAdjust.set(if (checked) 1.0 else 0.0) }
-    })
+        onChange = { checked ->
+            engine.update { engine.axes.enablePulseFreqAdjust.set(if (checked) 1.0 else 0.0) }
+        },
+        helpText = ctx.getString(R.string.tooltip_normalize_pulse_freq)
+    ))
     normCard.addView(CheckRow(
-        ctx, ctx.getString(R.string.use_burst_gap),
+        ctx, 
+        ctx.getString(R.string.use_burst_gap),
         engine.axes.enableBurstGap.lastValue() > 0.5,
-    ) { checked ->
-        engine.update { engine.axes.enableBurstGap.set(if (checked) 1.0 else 0.0) }
-        onBurstGapChanged(checked)
-    })
+        onChange = { checked ->
+            engine.update { engine.axes.enableBurstGap.set(if (checked) 1.0 else 0.0) }
+            onBurstGapChanged(checked)
+        },
+        helpText = ctx.getString(R.string.tooltip_use_burst_gap)
+    ))
     root.addView(normCard)
 
     val breakdown = ctx.textView("", 12f, false, Palette.TEXT_DIM)

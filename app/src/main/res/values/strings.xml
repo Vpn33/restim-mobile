@@ -109,8 +109,11 @@
     <string name="slow_start">缓慢启动</string>
     <string name="intensity_normalization">强度归一化</string>
     <string name="nerve_time_constant_us">神经时间常数 [µs]</string>
+    <string name="tooltip_nerve_time_constant">仅 FOC-Stim 可用。神经的时间常数。\n\n载波频率改变时自动调整音量。\n低频感觉太强时增大。\n默认=355µs</string>
     <string name="normalize_pulse_frequency">按脉冲频率归一化强度</string>
+    <string name="tooltip_normalize_pulse_freq">仅 FOC-Stim 设备可用。脉冲频率越高，音量越低，使强度与频率无关。使用硬编码查找表。</string>
     <string name="use_burst_gap">用爆发间隙代替脉冲频率</string>
+    <string name="tooltip_use_burst_gap">FOC-Stim 和音频设备可用。将脉冲频率轴解释为爆发间隙，使信号的主观频率对载波频率和脉冲宽度的依赖降低。</string>
     <string name="pulse_shape_title">脉冲形状</string>
 
     <!-- 详情 -->
