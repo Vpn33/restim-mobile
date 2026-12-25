@@ -81,12 +81,18 @@ class MainActivity : Activity() {
     private lateinit var liveContainer: LinearLayout
     private lateinit var scrollView: ScrollView
 
-    private var panels: List<Panel> = emptyList()
+    private var panels: MutableList<Panel?> = mutableListOf()
+    private var panelTitles: List<Int> = emptyList()
+    private var panelBuilders: List<() -> Panel> = emptyList()
     private var selectedTab = 0
     private var builtMode: DeviceMode? = null
     private var pulsePanelBuilder: PulsePanelBuilder? = null
     private var lastSnapshot: UiSnapshot? = null
     private var currentState: EngineState = EngineState.IDLE
+    private var lastStartButtonRunning: Boolean? = null
+    private var lastStatusText: String? = null
+    private var lastBatteryChipText: String? = null
+    private var lastVolumeChipText: String? = null
     private var suppressPatternCallback = false
     private var lastSnapshotPatternIndex = -1
     private var pendingBleAction: (() -> Unit)? = null
@@ -456,53 +462,66 @@ class MainActivity : Activity() {
 
     // ---------------- 标签页与模式 ----------------
 
+    /**
+     * 只注册标签标题和延迟构建器，首次进入某个标签页时才真正构建其界面，
+     * 避免启动时在主线程一次性创建全部面板（尤其是传感器页的折线图等）。
+     */
     private fun rebuildPanels() {
         val mode = engine.config.mode
         builtMode = mode
         val ctx = this
-        val newPanels = ArrayList<Panel>()
-        var pulseBuilder: PulsePanelBuilder? = null
+        val builders = ArrayList<Pair<Int, () -> Panel>>()
+        val buildPulse: () -> Panel = {
+            val builder = PulsePanelBuilder(ctx, engine)
+            pulsePanelBuilder = builder
+            builder.panel
+        }
+        val buildVolume: () -> Panel = {
+            buildVolumePanel(ctx, engine) { enabled -> pulsePanelBuilder?.setBurstGapEnabled(enabled) }
+        }
+        val buildSensors: () -> Panel = {
+            buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) }
+        }
+        val buildConnection: () -> Panel = {
+            buildConnectionPanel(
+                ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked
+            )
+        }
         when (mode) {
             DeviceMode.THREE_PHASE -> {
-                newPanels.add(buildThreePhaseCalibrationPanel(ctx, engine))
-                pulseBuilder = PulsePanelBuilder(ctx, engine)
-                newPanels.add(pulseBuilder.panel)
-                newPanels.add(buildVolumePanel(ctx, engine) { enabled ->
-                    pulsePanelBuilder?.setBurstGapEnabled(enabled)
-                })
-                newPanels.add(buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) })
-                newPanels.add(buildDetailsPanel(ctx, engine))
-                newPanels.add(buildConnectionPanel(ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked))
+                builders.add(R.string.tab_calib_3 to { buildThreePhaseCalibrationPanel(ctx, engine) })
+                builders.add(R.string.tab_pulse to buildPulse)
+                builders.add(R.string.tab_volume to buildVolume)
+                builders.add(R.string.tab_sensors to buildSensors)
+                builders.add(R.string.tab_details to { buildDetailsPanel(ctx, engine) })
+                builders.add(R.string.tab_connection to buildConnection)
             }
             DeviceMode.FOUR_PHASE -> {
-                newPanels.add(buildFourPhaseCalibrationPanel(ctx, engine))
-                pulseBuilder = PulsePanelBuilder(ctx, engine)
-                newPanels.add(pulseBuilder.panel)
-                newPanels.add(buildVolumePanel(ctx, engine) { enabled ->
-                    pulsePanelBuilder?.setBurstGapEnabled(enabled)
-                })
-                newPanels.add(buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) })
-                newPanels.add(buildDetailsPanel(ctx, engine))
-                newPanels.add(buildConnectionPanel(ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked))
+                builders.add(R.string.tab_calib_4 to { buildFourPhaseCalibrationPanel(ctx, engine) })
+                builders.add(R.string.tab_pulse to buildPulse)
+                builders.add(R.string.tab_volume to buildVolume)
+                builders.add(R.string.tab_sensors to buildSensors)
+                builders.add(R.string.tab_details to { buildDetailsPanel(ctx, engine) })
+                builders.add(R.string.tab_connection to buildConnection)
             }
             DeviceMode.AB_TEST -> {
-                newPanels.add(buildThreePhaseCalibrationPanel(ctx, engine))
-                newPanels.add(ABPanelBuilder(ctx, engine).panel)
-                newPanels.add(buildVolumePanel(ctx, engine) { enabled ->
-                    pulsePanelBuilder?.setBurstGapEnabled(enabled)
-                })
-                newPanels.add(buildSensorsPanel(ctx, engine) { source -> selectPressureSource(source) })
-                newPanels.add(buildConnectionPanel(ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked))
+                builders.add(R.string.tab_calib_3 to { buildThreePhaseCalibrationPanel(ctx, engine) })
+                builders.add(R.string.tab_ab to { ABPanelBuilder(ctx, engine).panel })
+                builders.add(R.string.tab_volume to buildVolume)
+                builders.add(R.string.tab_sensors to buildSensors)
+                builders.add(R.string.tab_connection to buildConnection)
             }
         }
-        pulsePanelBuilder = pulseBuilder
-        panels = newPanels
+        pulsePanelBuilder = null
+        panelTitles = builders.map { it.first }
+        panelBuilders = builders.map { it.second }
+        panels = MutableList(builders.size) { null }
 
         tabBar.removeAllViews()
         tabPanelContainer.removeAllViews()
         selectedTab = 0
-        for ((index, panel) in newPanels.withIndex()) {
-            val tab = textView(panel.title, 14f, false, Palette.TEXT_DIM).apply {
+        for ((index, titleRes) in panelTitles.withIndex()) {
+            val tab = textView(getString(titleRes), 14f, false, Palette.TEXT_DIM).apply {
                 setPadding(dpPx(10f), dpPx(6f), dpPx(10f), dpPx(6f))
                 setOnClickListener { selectTab(index) }
                 layoutParams = LinearLayout.LayoutParams(
@@ -510,16 +529,27 @@ class MainActivity : Activity() {
                 ).apply { setMargins(0, 0, dpPx(4f), 0) }
             }
             tabBar.addView(tab)
-            tabPanelContainer.addView(panel.view, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
         }
+        ensurePanelBuilt(selectedTab)
         applyTabVisibility()
     }
 
+    /** 首次切换到某标签页时才创建对应面板界面。 */
+    private fun ensurePanelBuilt(index: Int) {
+        if (index !in panelBuilders.indices) return
+        if (panels[index] != null) return
+        val panel = panelBuilders[index]()
+        panels[index] = panel
+        tabPanelContainer.addView(panel.view, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        panel.view.visibility = if (index == selectedTab) View.VISIBLE else View.GONE
+    }
+
     private fun selectTab(index: Int) {
-        if (index !in panels.indices) return
+        if (index !in panelTitles.indices) return
         selectedTab = index
+        ensurePanelBuilt(index)
         applyTabVisibility()
         scrollView.scrollTo(0, 0)
     }
@@ -529,7 +559,7 @@ class MainActivity : Activity() {
         val standalone = panels.getOrNull(selectedTab)?.standalone == true
         liveContainer.visibility = if (standalone) View.GONE else View.VISIBLE
         for (i in panels.indices) {
-            panels[i].view.visibility = if (i == selectedTab) View.VISIBLE else View.GONE
+            panels[i]?.view?.visibility = if (i == selectedTab) View.VISIBLE else View.GONE
         }
         updateTabStyle()
     }
@@ -604,37 +634,57 @@ class MainActivity : Activity() {
             EngineState.STARTING -> getString(R.string.status_starting)
             EngineState.RUNNING -> getString(R.string.status_running)
         }
-        statusText.text = status
+        // 只在内容变化时更新文本/按钮，避免每秒 30 次无意义的布局与重绘
+        if (status != lastStatusText) {
+            lastStatusText = status
+            statusText.text = status
+        }
 
         // 开始/停止按钮
         val running = snapshot.state != EngineState.IDLE
-        startButton.text = getString(if (running) R.string.stop else R.string.start)
-        startButton.backgroundTintList = ColorStateList.valueOf(if (running) Palette.RED else Palette.GREEN)
-        startButton.setTextColor(0xFFFFFFFF.toInt())
-
-        // 电量/音量
-        batteryChip.text = snapshot.batteryPercent?.let { getString(R.string.battery_fmt, it) }
-            ?: getString(R.string.battery_none)
-        volumeChip.text = snapshot.deviceVolumePercent?.let { getString(R.string.device_volume_fmt, it) }
-            ?: getString(R.string.device_volume_none)
-
-        // 相位图 / 四相图
-        if (snapshot.mode == DeviceMode.FOUR_PHASE) {
-            fourView.updateData(snapshot.intensities)
-        } else {
-            threeView.updateData(snapshot.displayAlpha, snapshot.displayBeta, snapshot.displayPath, snapshot.transform)
+        if (running != lastStartButtonRunning) {
+            lastStartButtonRunning = running
+            startButton.text = getString(if (running) R.string.stop else R.string.start)
+            startButton.backgroundTintList = ColorStateList.valueOf(if (running) Palette.RED else Palette.GREEN)
+            startButton.setTextColor(0xFFFFFFFF.toInt())
         }
 
-        // 音量控件
-        volumeBar.updateData(snapshot.effectiveVolumePercent, snapshot.masterVolumePercent)
-        volumeRow.setValueExternal(snapshot.masterVolumePercent)
+        // 电量/音量
+        val batteryText = snapshot.batteryPercent?.let { getString(R.string.battery_fmt, it) }
+            ?: getString(R.string.battery_none)
+        if (batteryText != lastBatteryChipText) {
+            lastBatteryChipText = batteryText
+            batteryChip.text = batteryText
+        }
+        val volumeChipText = snapshot.deviceVolumePercent?.let { getString(R.string.device_volume_fmt, it) }
+            ?: getString(R.string.device_volume_none)
+        if (volumeChipText != lastVolumeChipText) {
+            lastVolumeChipText = volumeChipText
+            volumeChip.text = volumeChipText
+        }
 
-        // 设备统计
-        statsPanel.update(snapshot)
+        // 实时控制区只在可见时更新（独立标签页下隐藏）
+        if (liveContainer.visibility == View.VISIBLE) {
+            // 相位图 / 四相图
+            if (snapshot.mode == DeviceMode.FOUR_PHASE) {
+                fourView.updateData(snapshot.intensities)
+            } else {
+                threeView.updateData(snapshot.displayAlpha, snapshot.displayBeta, snapshot.displayPath, snapshot.transform)
+            }
 
-        // 面板数据
+            // 音量控件
+            volumeBar.updateData(snapshot.effectiveVolumePercent, snapshot.masterVolumePercent)
+            volumeRow.setValueExternal(snapshot.masterVolumePercent)
+
+            // 设备统计
+            statsPanel.update(snapshot)
+        }
+
+        // 只更新当前可见的标签页面板
         for (panel in panels) {
-            panel.onSnapshot?.invoke(snapshot)
+            if (panel != null && panel.view.visibility == View.VISIBLE) {
+                panel.onSnapshot?.invoke(snapshot)
+            }
         }
     }
 

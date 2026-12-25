@@ -65,11 +65,18 @@ class FourPhaseView @JvmOverloads constructor(
     private var pressed = false
     private var squareIndex = 0
 
+    private val lastInputs = DoubleArray(4) { Double.NaN }
+
     fun updateData(intensities: DoubleArray) {
         val a = intensities.getOrElse(0) { 0.0 }
         val b = intensities.getOrElse(1) { 0.0 }
         val c = intensities.getOrElse(2) { 0.0 }
         val d = intensities.getOrElse(3) { 0.0 }
+        if (a == lastInputs[0] && b == lastInputs[1] && c == lastInputs[2] && d == lastInputs[3]) return
+        lastInputs[0] = a
+        lastInputs[1] = b
+        lastInputs[2] = c
+        lastInputs[3] = d
         constrained = constrain4pAmplitudes(a, b, c, d)
 
         // 更新对应颜色三角形的 6 个圆点

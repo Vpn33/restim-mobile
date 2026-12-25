@@ -51,6 +51,11 @@ class ThreePhaseView @JvmOverloads constructor(
         path: List<DoubleArray>,
         transform: DisplayTransform,
     ) {
+        if (this.alpha == alpha && this.beta == beta &&
+            this.pathPoints === path && this.transformSpec == transform
+        ) {
+            return
+        }
         this.alpha = alpha
         this.beta = beta
         this.pathPoints = path

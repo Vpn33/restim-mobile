@@ -213,6 +213,8 @@
     <string name="sensor_arousal_threshold">Arousal threshold</string>
     <string name="sensor_ramp_time">Recovery time</string>
     <string name="sensor_start_volume">Drop volume</string>
+    <!-- Skin resistance tips -->
+    <string name="tooltip_skin_resistance">Complex impedance = Real (Re) + Imaginary (Im). Upper value shows how hard current flows through skin (unit: Ω), lower is better; lower value reflects capacitive effect, large values may affect high-frequency accuracy. Recommended Re&lt;5000Ω、Im&lt;1000Ωi.</string>
     <!-- Sensor tips -->
     <string name="tooltip_sensor_imu_hipthrust">Use the IMU to detect hip thrust: displacement offsets stimulation position, while speed and amplitude can also scale volume.</string>
     <string name="tooltip_sensor_imu_velocity">Use the IMU gyroscope to detect shake/rotation strength and adjust volume proportionally; good for body movement or rhythmic motion.</string>

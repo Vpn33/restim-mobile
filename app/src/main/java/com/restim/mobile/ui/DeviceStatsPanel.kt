@@ -75,16 +75,26 @@ class DeviceStatsPanel @JvmOverloads constructor(
         addView(colRow)
     }
 
+    private fun setTextIfChanged(view: TextView, text: String) {
+        if (view.text.toString() != text) view.text = text
+    }
+
     fun update(snapshot: UiSnapshot) {
         val maxSuffix = context.getString(R.string.usage_max_fmt)
-        transformerValue.text = String.format(Locale.US, "%.0f%% ", snapshot.transformer * 100.0) +
-            String.format(Locale.US, maxSuffix, snapshot.transformerMax * 100.0)
-        voltageValue.text = String.format(Locale.US, "%.0f%% ", snapshot.voltage * 100.0) +
-            String.format(Locale.US, maxSuffix, snapshot.voltageMax * 100.0)
-        resistanceValues[0].text = formatResistance(snapshot.resistanceA.re, snapshot.resistanceA.im)
-        resistanceValues[1].text = formatResistance(snapshot.resistanceB.re, snapshot.resistanceB.im)
-        resistanceValues[2].text = formatResistance(snapshot.resistanceC.re, snapshot.resistanceC.im)
-        resistanceValues[3].text = formatResistance(snapshot.resistanceD.re, snapshot.resistanceD.im)
+        setTextIfChanged(
+            transformerValue,
+            String.format(Locale.US, "%.0f%% ", snapshot.transformer * 100.0) +
+                String.format(Locale.US, maxSuffix, snapshot.transformerMax * 100.0),
+        )
+        setTextIfChanged(
+            voltageValue,
+            String.format(Locale.US, "%.0f%% ", snapshot.voltage * 100.0) +
+                String.format(Locale.US, maxSuffix, snapshot.voltageMax * 100.0),
+        )
+        setTextIfChanged(resistanceValues[0], formatResistance(snapshot.resistanceA.re, snapshot.resistanceA.im))
+        setTextIfChanged(resistanceValues[1], formatResistance(snapshot.resistanceB.re, snapshot.resistanceB.im))
+        setTextIfChanged(resistanceValues[2], formatResistance(snapshot.resistanceC.re, snapshot.resistanceC.im))
+        setTextIfChanged(resistanceValues[3], formatResistance(snapshot.resistanceD.re, snapshot.resistanceD.im))
     }
 
     private fun formatResistance(re: Double, im: Double): String {

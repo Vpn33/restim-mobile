@@ -180,6 +180,11 @@ class RestimEngine(context: Context) {
     private var snapshotAccum = 0.0
     private var saveToken = 0
 
+    /** 主线程待处理的快照投递标记，避免主线程繁忙时堆积大量过期快照。 */
+    private val snapshotPending = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile
+    private var pendingSnapshot: UiSnapshot? = null
+
     private fun pf(key: String, def: Double): Double = prefs.getFloat(key, def.toFloat()).toDouble()
     private fun pi(key: String, def: Int): Int = prefs.getInt(key, def)
     private fun pb(key: String, def: Boolean): Boolean = prefs.getBoolean(key, def)
@@ -1295,6 +1300,8 @@ class RestimEngine(context: Context) {
     }
 
     private fun publishSnapshot() {
+        // 没有界面监听时不做快照计算，也避免后台无意义刷新
+        if (listeners.isEmpty()) return
         val transform = displayTransform()
         val vol = volume.display()
         val isFour = config.mode == DeviceMode.FOUR_PHASE
@@ -1344,8 +1351,16 @@ class RestimEngine(context: Context) {
             wifiMessage = wifiMessage,
             wifiScanningDevices = wifiScanDevices,
         )
-        mainHandler.post {
-            for (l in listeners) l.onSnapshot(snapshot)
+        // 合并投递：主线程正在忙时只保留最新一帧，避免恢复后一次性补执行大量快照
+        pendingSnapshot = snapshot
+        if (snapshotPending.compareAndSet(false, true)) {
+            mainHandler.post {
+                snapshotPending.set(false)
+                val latest = pendingSnapshot
+                if (latest != null) {
+                    for (l in listeners) l.onSnapshot(latest)
+                }
+            }
         }
     }
 

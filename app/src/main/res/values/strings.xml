@@ -213,6 +213,8 @@
     <string name="sensor_arousal_threshold">兴奋阈值</string>
     <string name="sensor_ramp_time">恢复时间</string>
     <string name="sensor_start_volume">回落音量</string>
+    <!-- 皮肤电阻说明 -->
+    <string name="tooltip_skin_resistance">复数阻抗 = 实部电阻（Re）+ 虚部电抗（Im）。上排数值表示电流通过的难易程度（单位：Ω），越小越好；下排数值反映电容效应，过大可能影响高频刺激准确性。建议 Re 保持&lt;5000Ω、Im&lt;1000Ωi。</string>
     <!-- 传感器说明 -->
     <string name="tooltip_sensor_imu_hipthrust">用 IMU 检测髋部前后推顶：位移可偏移刺激位置，推顶速度与幅度也可缩放音量。</string>
     <string name="tooltip_sensor_imu_velocity">用 IMU 陀螺仪检测抖动/旋转强度并按比例调整音量，适合检测身体晃动或节奏动作。</string>

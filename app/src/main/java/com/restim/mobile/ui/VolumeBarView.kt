@@ -53,9 +53,12 @@ class VolumeBarView @JvmOverloads constructor(
     }
 
     fun updateData(effective: Int, master: Double) {
-        effectivePercent = effective.coerceIn(0, 100)
-        if (!pressed) masterPercent = master.coerceIn(0.0, 100.0)
-        invalidate()
+        val newEffective = effective.coerceIn(0, 100)
+        val newMaster = master.coerceIn(0.0, 100.0)
+        val changed = newEffective != effectivePercent || (!pressed && newMaster != masterPercent)
+        effectivePercent = newEffective
+        if (!pressed) masterPercent = newMaster
+        if (changed) invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
