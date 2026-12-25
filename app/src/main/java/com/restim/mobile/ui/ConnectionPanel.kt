@@ -67,6 +67,21 @@ fun buildConnectionPanel(
     modeCard.addView(ctx.textView(ctx.getString(R.string.connection_mode_note), 12f, false, Palette.TEXT_DIM))
     root.addView(modeCard)
 
+    // ---------------- 超时与重连 ----------------
+    val timeoutCard = ctx.makeCard(ctx.getString(R.string.device_timeout_title))
+    timeoutCard.addView(
+        ctx.textView(ctx.getString(R.string.device_timeout_note), 12f, false, Palette.TEXT_DIM).apply {
+            setPadding(0, 0, 0, ctx.dpPx(4f))
+        },
+    )
+    val timeoutRow = SliderRow(
+        ctx, ctx.getString(R.string.device_timeout_seconds), 0.0, 60.0, 1.0, 0, " s",
+        engine.deviceTimeoutSeconds,
+        onChange = { v -> engine.setDeviceTimeoutSeconds(v) },
+    )
+    timeoutCard.addView(timeoutRow)
+    root.addView(timeoutCard)
+
     // ---------------- 蓝牙设备 ----------------
     val bleCard = ctx.makeCard(ctx.getString(R.string.ble_devices_title))
     var lastScanning = false

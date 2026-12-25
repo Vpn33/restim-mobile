@@ -55,12 +55,14 @@ enum class DeviceSessionMode {
  * 所有状态机方法都在 engine Handler 线程上执行。
  */
 class FocStimDevice(
-    private val transport: DeviceTransport,
+    private val transportFactory: () -> DeviceTransport,
     private val outputMode: Int,
     private val sessionMode: DeviceSessionMode,
     private val handler: Handler,
     private val paramsProvider: () -> Map<Int, Double>,
     private val listener: FocStimListener,
+    /** 设备无响应后的重试/重连时间窗口（秒）；0 表示不重试，超时后立即停止。 */
+    private val timeoutSecondsProvider: () -> Double = { 0.0 },
 ) {
     private enum class Phase { IDLE, CONNECTING, WAIT_FIRMWARE, WAIT_CAPS, WAIT_IMU, STARTING, RUNNING, CONTROL_READY }
 
@@ -70,16 +72,27 @@ class FocStimDevice(
         val onResult: (ParsedResponse) -> Unit,
     )
 
-    private val hdlc = Hdlc()
+    private var hdlc = Hdlc()
     @Volatile
     private var phase = Phase.IDLE
     private var connected = false
+    private var transport: DeviceTransport? = null
     private val pending = HashMap<Int, Pending>()
     private var requestId = Random.nextInt(1, 4096)
     private var oldDict: Map<Int, Double> = emptyMap()
     private var lastClearTime = 0.0
     private var accSensitivity = 0.0
     private var gyrSensitivity = 0.0
+
+    /** 是否处于超时后的重试/重连阶段。 */
+    private var reconnecting = false
+    private var reconnectDeadline = 0.0
+    private var reconnectScheduled = false
+    private var lastRxTime = 0.0
+    private var lastFailureReason: String? = null
+    /** 会话代号：用于忽略 stop/start 之后仍被触发的旧重连回调。 */
+    private var sessionToken = 0
+
     var updatesSent = 0
         private set
 
@@ -89,6 +102,7 @@ class FocStimDevice(
         const val FOCSTIM_VERSION_BRANCH = "main"
         const val TIMEOUT_SETUP_MS = 2000L
         const val TIMEOUT_UPDATE_MS = 4000L
+        const val RECONNECT_RETRY_DELAY_MS = 500L
     }
 
     private val transportListener = object : DeviceTransport.Listener {
@@ -98,6 +112,7 @@ class FocStimDevice(
 
         override fun onBytes(data: ByteArray) {
             if (phase == Phase.IDLE) return
+            lastRxTime = Clock.now()
             val frames = hdlc.parse(data)
             for (frame in frames) {
                 val msg: ParsedRpcMessage? = try {
@@ -115,27 +130,101 @@ class FocStimDevice(
 
         override fun onClosed(reason: String?) {
             if (phase == Phase.IDLE) return
-            val r = reason ?: "connection closed"
-            pending.clear()
-            phase = Phase.IDLE
-            connected = false
-            listener.onStopped(r)
+            handleTransientFailure(reason ?: "connection closed")
         }
     }
 
     /** 开始连接（必须在 engine 线程调用）。 */
     fun start() {
         if (phase != Phase.IDLE) return
+        sessionToken++
         phase = Phase.CONNECTING
-        transport.listener = transportListener
-        transport.start()
+        reconnecting = false
+        reconnectDeadline = 0.0
+        reconnectScheduled = false
+        lastFailureReason = null
+        oldDict = emptyMap()
+        lastRxTime = Clock.now()
+        startAttempt()
+    }
+
+    private fun startAttempt() {
+        if (phase == Phase.IDLE) return
+        val t = transportFactory()
+        transport = t
+        t.listener = transportListener
+        t.start()
+    }
+
+    private fun reconnectWindowSeconds(): Double {
+        if (sessionMode != DeviceSessionMode.STIMULATION) return 0.0
+        return timeoutSecondsProvider().coerceAtLeast(0.0)
+    }
+
+    /**
+     * 处理瞬时故障（请求超时、连接断开、发送失败）：
+     * 在超时时间窗口内关闭当前连接并重新连接/重新握手；窗口用尽后调用 fail() 彻底停止输出。
+     */
+    private fun handleTransientFailure(reason: String) {
+        if (phase == Phase.IDLE) return
+        val now = Clock.now()
+        val timeout = reconnectWindowSeconds()
+        if (timeout <= 0.0) {
+            fail(reason)
+            return
+        }
+        lastFailureReason = reason
+        if (!reconnecting) {
+            reconnecting = true
+            // 从最后一次收到设备数据开始计时，超过设定时间仍未恢复则彻底停止
+            reconnectDeadline = lastRxTime + timeout
+        }
+        if (now >= reconnectDeadline) {
+            fail(lastFailureReason ?: reason)
+            return
+        }
+        // 释放当前连接，等待下一次重连尝试
+        pending.clear()
+        connected = false
+        phase = Phase.CONNECTING
+        transport?.let { t ->
+            t.listener = null
+            t.stop()
+        }
+        transport = null
+        oldDict = emptyMap()
+        hdlc = Hdlc()
+        if (!reconnectScheduled) {
+            reconnectScheduled = true
+            val token = sessionToken
+            handler.postDelayed({
+                if (token != sessionToken) return@postDelayed
+                reconnectScheduled = false
+                if (phase == Phase.IDLE) return@postDelayed
+                if (reconnecting && Clock.now() >= reconnectDeadline) {
+                    fail(lastFailureReason ?: "FOC-Stim request timed out")
+                    return@postDelayed
+                }
+                startAttempt()
+            }, RECONNECT_RETRY_DELAY_MS)
+        }
     }
 
     /** engine 每 16ms 调用一次：检查请求超时，并在运行状态下发送脏参数。 */
     fun tick(now: Double) {
         if (phase == Phase.IDLE) return
+        if (reconnecting && now >= reconnectDeadline) {
+            fail(lastFailureReason ?: "FOC-Stim request timed out")
+            return
+        }
         checkTimeouts(now)
-        if (phase == Phase.RUNNING) {
+        if (phase == Phase.IDLE) return
+        if (phase == Phase.RUNNING && !reconnecting) {
+            val timeout = reconnectWindowSeconds()
+            if (timeout > 0.0 && now - lastRxTime > timeout) {
+                fail("FOC-Stim request timed out")
+                return
+            }
             if (now - lastClearTime >= 1.0) {
                 oldDict = emptyMap()
                 lastClearTime = now
@@ -147,29 +236,38 @@ class FocStimDevice(
     /** 主动停止（必须在 engine 线程调用）。reason 为 null 表示正常停止。 */
     fun stop(reason: String? = null) {
         if (phase == Phase.IDLE) return
+        sessionToken++
+        val t = transport
         val sendStopSignal = connected &&
             sessionMode == DeviceSessionMode.STIMULATION &&
             phase != Phase.CONNECTING &&
             phase != Phase.CONTROL_READY
-        if (sendStopSignal) {
+        if (sendStopSignal && t != null) {
             try {
                 val id = nextRequestId()
                 val framed = Hdlc.encode(buildRequestMessage(id, 503, ByteArray(0)))
-                transport.send(framed)
+                t.send(framed)
             } catch (_: Exception) {
             }
         }
         pending.clear()
         phase = Phase.IDLE
         connected = false
-        transport.listener = null
-        transport.stop()
+        reconnecting = false
+        reconnectScheduled = false
+        reconnectDeadline = 0.0
+        transport = null
+        t?.let {
+            it.listener = null
+            it.stop()
+        }
         listener.onStopped(reason)
     }
 
     private fun onTransportConnected() {
         if (phase != Phase.CONNECTING) return
         connected = true
+        lastRxTime = Clock.now()
         listener.onConnected()
         requestFirmwareVersion()
     }
@@ -194,10 +292,11 @@ class FocStimDevice(
         onTimeout: () -> Unit,
     ): Boolean {
         if (phase == Phase.IDLE) return false
+        val t = transport ?: return false
         val id = nextRequestId()
         val rpc = buildRequestMessage(id, field, body)
         val framed = Hdlc.encode(rpc)
-        if (!transport.send(framed)) return false
+        if (!t.send(framed)) return false
         pending[id] = Pending(Clock.now() + timeoutMs / 1000.0, onTimeout, onResult)
         return true
     }
@@ -322,9 +421,9 @@ class FocStimDevice(
                     )
                 }
             },
-            onTimeout = { fail("timeout requesting firmware version") },
+            onTimeout = { handleTransientFailure("timeout requesting firmware version") },
         )
-        if (!sent) fail("send failed")
+        if (!sent) handleTransientFailure("send failed")
     }
 
     private fun getCapabilities() {
@@ -348,9 +447,9 @@ class FocStimDevice(
                     }
                 }
             },
-            onTimeout = { fail("timeout requesting capabilities") },
+            onTimeout = { handleTransientFailure("timeout requesting capabilities") },
         )
-        if (!sent) fail("send failed")
+        if (!sent) handleTransientFailure("send failed")
     }
 
     private fun startLsm6dsox() {
@@ -373,16 +472,16 @@ class FocStimDevice(
                 }
                 startSignalGeneration()
             },
-            onTimeout = { fail("timeout starting IMU datastream") },
+            onTimeout = { handleTransientFailure("timeout starting IMU datastream") },
         )
-        if (!sent) fail("send failed")
+        if (!sent) handleTransientFailure("send failed")
     }
 
     private fun startSignalGeneration() {
         phase = Phase.STARTING
         // 发送初始参数（interval=0），与原版 transmit_dirty_params(0) 一致
         transmitDirtyParams(0)
-        if (phase == Phase.IDLE) return
+        if (phase != Phase.STARTING) return
         val body = ProtoWriter().varint(1, outputMode.toLong()).toByteArray()
         val sent = sendRequest(
             field = 502,
@@ -393,13 +492,17 @@ class FocStimDevice(
                     fail("device error code ${resp.errorCode}")
                 } else {
                     phase = Phase.RUNNING
+                    reconnecting = false
+                    reconnectDeadline = 0.0
+                    lastFailureReason = null
+                    lastRxTime = Clock.now()
                     lastClearTime = Clock.now()
                     listener.onRunning()
                 }
             },
-            onTimeout = { fail("timeout starting signal") },
+            onTimeout = { handleTransientFailure("timeout starting signal") },
         )
-        if (!sent) fail("send failed")
+        if (!sent) handleTransientFailure("send failed")
     }
 
     /** 更新固件版本信息 */
@@ -426,9 +529,11 @@ class FocStimDevice(
     private fun transmitDirtyParams(interval: Int) {
         if (phase == Phase.IDLE) return
         if (pending.size > 20) return
+        val sendPhase = phase
         val newDict = paramsProvider()
         for ((axis, value) in newDict) {
             if (phase == Phase.IDLE) return
+            if (phase != sendPhase) return
             val old = oldDict[axis]
             if (old == null || value != old) {
                 val body = ProtoWriter()
@@ -441,10 +546,10 @@ class FocStimDevice(
                     body = body,
                     timeoutMs = TIMEOUT_UPDATE_MS,
                     onResult = { },
-                    onTimeout = { fail("FOC-Stim request timed out") },
+                    onTimeout = { handleTransientFailure("FOC-Stim request timed out") },
                 )
                 if (!sent) {
-                    fail("send failed")
+                    handleTransientFailure("send failed")
                     return
                 }
                 updatesSent++

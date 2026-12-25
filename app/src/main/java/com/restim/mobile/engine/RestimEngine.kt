@@ -79,6 +79,11 @@ class RestimEngine(context: Context) {
     var connectionMode: Int = ConnectionMode.WIFI
         private set
 
+    /** 设备无响应后的重试/重连超时时间（秒），默认 10 秒；0 表示不重试。 */
+    @Volatile
+    var deviceTimeoutSeconds: Double = 10.0
+        private set
+
     /** 已选择的蓝牙设备地址/名称（持久化）。 */
     @Volatile
     var bleDeviceAddress: String? = null
@@ -178,6 +183,7 @@ class RestimEngine(context: Context) {
         bleDeviceAddress = prefs.getString("ble_device_address", null)
         bleDeviceName = prefs.getString("ble_device_name", null)
         lastWifiSsid = prefs.getString("wifi_last_ssid", "") ?: ""
+        deviceTimeoutSeconds = clip(pf("device_timeout_seconds", 10.0), 0.0, 120.0)
 
         // 脉冲设置
         axes.carrierFrequency.set(pf("pulse_carrier_frequency", 700.0))
@@ -408,14 +414,14 @@ class RestimEngine(context: Context) {
         volume.setPlayState(true)
         val algo = createAlgorithm()
         algorithm = algo
-        val transport = TcpTransport(host, 55533, engineHandler)
         val dev = FocStimDevice(
-            transport = transport,
+            transportFactory = { TcpTransport(host, 55533, engineHandler) },
             outputMode = outputModeForConfig(),
             sessionMode = DeviceSessionMode.STIMULATION,
             handler = engineHandler,
             paramsProvider = { algo.parameterDict() },
             listener = deviceListener,
+            timeoutSecondsProvider = { deviceTimeoutSeconds },
         )
         device = dev
         dev.start()
@@ -435,15 +441,18 @@ class RestimEngine(context: Context) {
         volume.setPlayState(true)
         val algo = createAlgorithm()
         algorithm = algo
-        val adapter = BleTransportAdapter(bleLink, address)
-        bleSessionAdapter = adapter
         val dev = FocStimDevice(
-            transport = adapter,
+            transportFactory = {
+                val adapter = BleTransportAdapter(bleLink, address)
+                bleSessionAdapter = adapter
+                adapter
+            },
             outputMode = outputModeForConfig(),
             sessionMode = DeviceSessionMode.STIMULATION,
             handler = engineHandler,
             paramsProvider = { algo.parameterDict() },
             listener = deviceListener,
+            timeoutSecondsProvider = { deviceTimeoutSeconds },
         )
         device = dev
         dev.start()
@@ -465,6 +474,13 @@ class RestimEngine(context: Context) {
     }
 
     // ---------------- 蓝牙连接与 WiFi 配置 ----------------
+
+    fun setDeviceTimeoutSeconds(seconds: Double) {
+        engineHandler.post {
+            deviceTimeoutSeconds = clip(seconds, 0.0, 120.0)
+            saveSoon()
+        }
+    }
 
     fun setConnectionMode(mode: Int) {
         engineHandler.post {
@@ -561,7 +577,7 @@ class RestimEngine(context: Context) {
         val adapter = BleTransportAdapter(bleLink)
         bleSessionAdapter = adapter
         val dev = FocStimDevice(
-            transport = adapter,
+            transportFactory = { adapter },
             outputMode = OutputMode.OUTPUT_UNKNOWN,
             sessionMode = DeviceSessionMode.CONTROL,
             handler = engineHandler,
@@ -1259,6 +1275,7 @@ class RestimEngine(context: Context) {
         e.putString("ble_device_address", bleDeviceAddress)
         e.putString("ble_device_name", bleDeviceName)
         e.putString("wifi_last_ssid", lastWifiSsid)
+        e.putFloat("device_timeout_seconds", deviceTimeoutSeconds.toFloat())
         e.putInt("device_mode", config.mode.ordinal)
         e.putFloat("device_config_min_freq", config.minFrequency.toFloat())
         e.putFloat("device_config_max_freq", config.maxFrequency.toFloat())

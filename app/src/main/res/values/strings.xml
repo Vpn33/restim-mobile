@@ -218,6 +218,9 @@
     <string name="connection_mode_wifi">无线网络（WiFi）</string>
     <string name="connection_mode_ble">蓝牙（BLE）</string>
     <string name="connection_mode_note">无线网络需要填写设备 IP；蓝牙模式无需 IP，可直接搜索并连接 FOC-Stim 设备。</string>
+    <string name="device_timeout_title">超时与重连</string>
+    <string name="device_timeout_seconds">超时时间 [秒]</string>
+    <string name="device_timeout_note">设备无响应时自动重试并重连，重连成功后继续运行；超过该时间仍未恢复则彻底停止输出（默认 10 秒，0 表示不重试）。</string>
     <string name="ble_devices_title">蓝牙设备</string>
     <string name="ble_scan">扫描设备</string>
     <string name="ble_stop_scan">停止扫描</string>
