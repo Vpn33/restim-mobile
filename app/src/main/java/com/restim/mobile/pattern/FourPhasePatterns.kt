@@ -121,6 +121,9 @@ fun createFourPhasePatterns(mouse: MousePattern4): List<FourPhasePattern> {
         SequencePattern("seq AB→BC→CD→AD", listOf(P.AB, P.BC, P.CD, P.AD)),
         SequencePattern("seq AB→BD→CD→AC", listOf(P.AB, P.BD, P.CD, P.AC)),
 
+        SequencePattern("seq A→B→C→D→C→B", listOf(P.A, P.B, P.C, P.D, P.C, P.B)),
+        SequencePattern("seq A→B→A→C→A→D", listOf(P.A, P.B, P.A, P.C, P.A, P.D)),
+
         SequencePattern("A <-> B", listOf(P.A, P.AB, P.B, P.AB)),
         SequencePattern("A <-> C", listOf(P.A, P.AC, P.C, P.AC)),
         SequencePattern("A <-> D", listOf(P.A, P.AD, P.D, P.AD)),
