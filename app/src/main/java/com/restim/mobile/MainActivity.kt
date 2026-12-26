@@ -4,8 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.net.Uri
 import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
@@ -52,6 +54,7 @@ import com.restim.mobile.ui.VolumeBarView
 import com.restim.mobile.ui.buildConnectionPanel
 import com.restim.mobile.ui.buildDetailsPanel
 import com.restim.mobile.ui.buildFourPhaseCalibrationPanel
+import com.restim.mobile.ui.buildFunscriptPanel
 import com.restim.mobile.ui.buildSensorsPanel
 import com.restim.mobile.ui.buildThreePhaseCalibrationPanel
 import com.restim.mobile.ui.buildVolumePanel
@@ -103,6 +106,8 @@ class MainActivity : Activity() {
     private var pendingBleDenied: (() -> Unit)? = null
     private var pendingWifiAction: (() -> Unit)? = null
     private var pendingWifiDenied: (() -> Unit)? = null
+    private var pendingFunscriptConvertMode: Int = 0
+    private var pendingFunscriptConvertProbability: Double = 0.1
 
     override fun attachBaseContext(newBase: Context) {
         val lang = newBase.getSharedPreferences(RestimEngine.PREFS_NAME, Context.MODE_PRIVATE)
@@ -531,12 +536,16 @@ class MainActivity : Activity() {
                 { action -> runWithWifiScanPermission(action) },
             )
         }
+        val buildFunscript: () -> Panel = {
+            buildFunscriptPanel(ctx, engine, ::launchFunscriptFilePicker, ::launchFunscriptConvertTree)
+        }
         when (mode) {
             DeviceMode.THREE_PHASE -> {
                 builders.add(R.string.tab_calib_3 to { buildThreePhaseCalibrationPanel(ctx, engine) })
                 builders.add(R.string.tab_pulse to buildPulse)
                 builders.add(R.string.tab_volume to buildVolume)
                 builders.add(R.string.tab_sensors to buildSensors)
+                builders.add(R.string.tab_funscript to buildFunscript)
                 builders.add(R.string.tab_details to { buildDetailsPanel(ctx, engine) })
                 builders.add(R.string.tab_connection to buildConnection)
             }
@@ -545,6 +554,7 @@ class MainActivity : Activity() {
                 builders.add(R.string.tab_pulse to buildPulse)
                 builders.add(R.string.tab_volume to buildVolume)
                 builders.add(R.string.tab_sensors to buildSensors)
+                builders.add(R.string.tab_funscript to buildFunscript)
                 builders.add(R.string.tab_details to { buildDetailsPanel(ctx, engine) })
                 builders.add(R.string.tab_connection to buildConnection)
             }
@@ -553,6 +563,7 @@ class MainActivity : Activity() {
                 builders.add(R.string.tab_ab to { ABPanelBuilder(ctx, engine).panel })
                 builders.add(R.string.tab_volume to buildVolume)
                 builders.add(R.string.tab_sensors to buildSensors)
+                builders.add(R.string.tab_funscript to buildFunscript)
                 builders.add(R.string.tab_connection to buildConnection)
             }
         }
@@ -884,6 +895,73 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------------- Funscript 文件选择与转换 ----------------
+
+    private fun launchFunscriptFilePicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_FUNSCRIPT_FILES)
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.funscript_picker_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun launchFunscriptConvertTree(mode: Int, probabilityPercent: Double) {
+        pendingFunscriptConvertMode = mode
+        pendingFunscriptConvertProbability = (probabilityPercent / 100.0).coerceIn(0.0, 1.0)
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        try {
+            startActivityForResult(intent, REQUEST_FUNSCRIPT_CONVERT_TREE)
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.funscript_picker_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data == null) return
+        when (requestCode) {
+            REQUEST_FUNSCRIPT_FILES -> {
+                val uris = ArrayList<Uri>()
+                val clip = data.clipData
+                if (clip != null) {
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                } else {
+                    data.data?.let { uris.add(it) }
+                }
+                if (uris.isNotEmpty()) engine.loadFunscripts(uris)
+            }
+            REQUEST_FUNSCRIPT_CONVERT_TREE -> {
+                val treeUri = data.data ?: return
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                } catch (_: Exception) {
+                }
+                engine.convertFunscripts(
+                    pendingFunscriptConvertMode,
+                    pendingFunscriptConvertProbability,
+                    treeUri,
+                )
+            }
+        }
+    }
+
     private fun openConfigDialog() {
         val cfg = engine.config
         val scroll = ScrollView(this)
@@ -999,5 +1077,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_BLE_PERMISSIONS = 1001
         private const val REQUEST_WIFI_PERMISSIONS = 1002
+        private const val REQUEST_FUNSCRIPT_FILES = 1003
+        private const val REQUEST_FUNSCRIPT_CONVERT_TREE = 1004
     }
 }

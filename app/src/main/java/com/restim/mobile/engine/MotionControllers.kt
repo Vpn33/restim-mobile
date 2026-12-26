@@ -180,6 +180,8 @@ class ThreePhaseMotion(private val axes: EngineAxes) {
         private set
     var lastDisplayB: Double = 0.0
         private set
+    /** Funscript 直接播放提供者：返回 [alpha, beta]；为 null 时使用当前图案。 */
+    var funscriptProvider: ((Double) -> DoubleArray?)? = null
     private var pathVersionSeen = -1
     private var cachedPath: List<DoubleArray> = emptyList()
     private val playback = PatternPlaybackScheduler(patterns.size)
@@ -240,6 +242,15 @@ class ThreePhaseMotion(private val axes: EngineAxes) {
         val dt = now - lastUpdateTime
         lastUpdateTime = now
         val lagged = now - DISPLAY_LATENCY
+
+        val funscriptValues = funscriptProvider?.invoke(now)
+        if (funscriptValues != null && funscriptValues.size >= 2) {
+            axes.alpha.add(funscriptValues[0])
+            axes.beta.add(funscriptValues[1])
+            lastDisplayA = axes.alpha.interpolate(lagged)
+            lastDisplayB = axes.beta.interpolate(lagged)
+            return
+        }
 
         if (currentPattern === mousePattern) {
             if (mousePattern.hasPattern()) {
@@ -305,6 +316,8 @@ class FourPhaseMotion(private val axes: EngineAxes) {
     var lastUpdateTime: Double = Clock.now()
     var lastDisplay: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0, 0.0)
         private set
+    /** Funscript 直接播放提供者：返回 [e1, e2, e3, e4]；为 null 时使用当前图案。 */
+    var funscriptProvider: ((Double) -> DoubleArray?)? = null
     private val playback = PatternPlaybackScheduler(patterns.size)
 
     /** 当前图案在列表中的索引（与下拉框同步）。 */
@@ -387,6 +400,21 @@ class FourPhaseMotion(private val axes: EngineAxes) {
         val dt = now - lastUpdateTime
         lastUpdateTime = now
         val lagged = now - DISPLAY_LATENCY
+
+        val funscriptValues = funscriptProvider?.invoke(now)
+        if (funscriptValues != null && funscriptValues.size >= 4) {
+            axes.intensityA.add(funscriptValues[0])
+            axes.intensityB.add(funscriptValues[1])
+            axes.intensityC.add(funscriptValues[2])
+            axes.intensityD.add(funscriptValues[3])
+            lastDisplay = doubleArrayOf(
+                axes.intensityA.interpolate(lagged),
+                axes.intensityB.interpolate(lagged),
+                axes.intensityC.interpolate(lagged),
+                axes.intensityD.interpolate(lagged),
+            )
+            return
+        }
 
         if (currentPattern === mousePattern) {
             if (mousePattern.useLagCompensation()) {

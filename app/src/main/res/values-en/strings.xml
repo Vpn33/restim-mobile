@@ -320,6 +320,44 @@
     <string name="wifi_status_none">Device WiFi status: none</string>
     <string name="wifi_status_fmt">Device WiFi status: %s</string>
 
+    <!-- Funscript playback & conversion -->
+    <string name="tab_funscript">Funscript</string>
+    <string name="funscript_play_title">Funscript playback</string>
+    <string name="funscript_select_files">Select Funscript files…</string>
+    <string name="funscript_clear_files">Clear files</string>
+    <string name="funscript_no_files_loaded">No Funscript files loaded</string>
+    <string name="funscript_files_hint">Multi-select allowed: three-phase uses alpha/beta (or one 1D .funscript auto-converted radially); four-phase uses e1~e4 (or alpha/beta auto-decomposed into e1~e3). Example names: video.alpha.funscript, video.beta.funscript, video.e1.funscript.</string>
+    <string name="funscript_status_idle">Stopped</string>
+    <string name="funscript_status_playing">Playing</string>
+    <string name="funscript_status_paused">Paused</string>
+    <string name="funscript_time_fmt">%1$s / %2$s</string>
+    <string name="funscript_play">Play</string>
+    <string name="funscript_pause">Pause</string>
+    <string name="funscript_resume">Resume</string>
+    <string name="funscript_stop">Stop</string>
+    <string name="funscript_loop">Loop playback</string>
+    <string name="funscript_convert_title">Convert Funscript</string>
+    <string name="funscript_convert_hint">Uses the files loaded above. Choose an output folder when prompted; converted results are saved as .funscript files.</string>
+    <string name="funscript_convert_mode_radial">1D → 2D (radial, 25 pts/s)</string>
+    <string name="funscript_convert_mode_random">1D → 2D (random direction)</string>
+    <string name="funscript_convert_mode_ab_to_e123">alpha + beta → e1, e2, e3</string>
+    <string name="funscript_convert_mode_e123_to_ab">e1, e2, e3 → alpha, beta</string>
+    <string name="funscript_convert_mode_abc_to_e1234">alpha + beta + gamma → e1, e2, e3, e4</string>
+    <string name="funscript_convert_mode_e1234_to_abc">e1, e2, e3, e4 → alpha, beta, gamma</string>
+    <string name="funscript_convert_probability">Random direction change probability [%]</string>
+    <string name="funscript_convert_button">Choose output folder &amp; convert…</string>
+    <string name="funscript_loaded_fmt">Loaded %d Funscript file(s)</string>
+    <string name="funscript_loaded_partial_fmt">Loaded %1$d file(s); failed to parse: %2$s</string>
+    <string name="funscript_load_failed_fmt">Failed to parse Funscript: %s</string>
+    <string name="funscript_no_files">Please select Funscript files first</string>
+    <string name="funscript_no_playable_fmt">Loaded files cannot be played; requires: %s</string>
+    <string name="funscript_convert_ok_fmt">Conversion complete, saved: %s</string>
+    <string name="funscript_convert_missing_fmt">Missing files required for conversion: %s</string>
+    <string name="funscript_convert_failed_fmt">Conversion failed: %s</string>
+    <string name="funscript_finished">Funscript finished; output stopped</string>
+    <string name="funscript_role_1d">1D</string>
+    <string name="funscript_picker_failed">Unable to open file picker</string>
+
     <!-- Custom four-phase pattern queue -->
     <string name="custom_pattern_button">Custom pattern queue…</string>
     <string name="custom_pattern_title">Custom pattern queue</string>

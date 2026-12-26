@@ -11,6 +11,7 @@ import com.restim.mobile.math.ThreePhasePositionTransformParams
 import com.restim.mobile.math.ThreePhaseTransform
 import com.restim.mobile.math.TemporalAxis
 import com.restim.mobile.ble.BleDeviceEntry
+import com.restim.mobile.funscript.FunscriptFileInfo
 import com.restim.mobile.proto.Capabilities
 import com.restim.mobile.proto.FirmwareVersion
 import com.restim.mobile.proto.ImuSensitivity
@@ -232,6 +233,14 @@ data class UiSnapshot(
     val wifiIpText: String? = null,
     val wifiMessage: String = "",
     val wifiScanningDevices: List<WifiScanResult> = emptyList(),
+    // Funscript 播放与转换
+    val funscriptFiles: List<FunscriptFileInfo> = emptyList(),
+    val funscriptPlaying: Boolean = false,
+    val funscriptPaused: Boolean = false,
+    val funscriptLoop: Boolean = false,
+    val funscriptPosition: Double = 0.0,
+    val funscriptDuration: Double = 0.0,
+    val funscriptMessage: String = "",
 )
 
 /** 引擎到界面的回调（全部在主线程）。 */

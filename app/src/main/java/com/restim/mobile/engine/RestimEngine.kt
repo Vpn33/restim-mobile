@@ -2,6 +2,7 @@ package com.restim.mobile.engine
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -23,6 +24,14 @@ import com.restim.mobile.math.asBool
 import com.restim.mobile.math.clip
 import com.restim.mobile.math.constrain4pAmplitudes
 import com.restim.mobile.math.norm2
+import com.restim.mobile.funscript.Funscript
+import com.restim.mobile.funscript.FunscriptConvertService
+import com.restim.mobile.funscript.FunscriptFileInfo
+import com.restim.mobile.funscript.FunscriptFileStore
+import com.restim.mobile.funscript.FunscriptPlayback
+import com.restim.mobile.funscript.FunscriptRole
+import com.restim.mobile.funscript.LoadedFunscript
+import com.restim.mobile.funscript.MissingFunscriptException
 import com.restim.mobile.pattern.CustomFourPhasePattern
 import com.restim.mobile.pattern.FourPhasePointCatalog
 import com.restim.mobile.proto.OutputMode
@@ -66,6 +75,13 @@ class RestimEngine(context: Context) {
     val motion3: ThreePhaseMotion
     val motion4: FourPhaseMotion
     val sensors = SensorManager()
+    val funscriptPlayback = FunscriptPlayback()
+
+    @Volatile
+    private var funscriptFileInfos: List<FunscriptFileInfo> = emptyList()
+    @Volatile
+    private var funscriptMessage: String = ""
+    private var pendingFunscriptPlay: Boolean = false
 
     /** 压力传感器来源：PressureSource.DEVICE（FOC-Stim）或 PressureSource.CIVET（灵猫 BLE）。 */
     @Volatile
@@ -314,6 +330,9 @@ class RestimEngine(context: Context) {
         )
         motion3 = ThreePhaseMotion(axes)
         motion4 = FourPhaseMotion(axes)
+        motion3.funscriptProvider = { now -> funscriptPlayback.sampleThreePhase(now) }
+        motion4.funscriptProvider = { now -> funscriptPlayback.sampleFourPhase(now) }
+        funscriptPlayback.loop = pb("funscript_loop", false)
         loadCustomFourPhasePatterns()
         loadRandomPatternSelection()
         applyPatternPlayback()
@@ -430,6 +449,12 @@ class RestimEngine(context: Context) {
         lastTick = now
         if (dt < 0.0) dt = 0.0
 
+        if (funscriptPlayback.advance(now)) {
+            // Funscript 非循环播放结束：停止设备输出
+            funscriptMessage = appContext.getString(R.string.funscript_finished)
+            stopStimulationInternal()
+        }
+
         if (config.mode == DeviceMode.FOUR_PHASE) {
             motion4.update()
             if (state == EngineState.RUNNING) motion4.tickPlayback(dt)
@@ -456,13 +481,15 @@ class RestimEngine(context: Context) {
     // ---------------- 设备控制 ----------------
 
     fun start() {
-        engineHandler.post {
-            if (state != EngineState.IDLE) return@post
-            if (connectionMode == ConnectionMode.BLE) {
-                startBleStimulationInternal()
-            } else {
-                startWifiStimulationInternal()
-            }
+        engineHandler.post { startStimulationInternal() }
+    }
+
+    private fun startStimulationInternal() {
+        if (state != EngineState.IDLE) return
+        if (connectionMode == ConnectionMode.BLE) {
+            startBleStimulationInternal()
+        } else {
+            startWifiStimulationInternal()
         }
     }
 
@@ -528,17 +555,21 @@ class RestimEngine(context: Context) {
     }
 
     fun stop() {
-        engineHandler.post {
-            val dev = device
-            if (dev != null) {
-                dev.stop(null)
-            } else {
-                state = EngineState.IDLE
-                errorDetail = null
-                volume.setPlayState(false)
-                RestimService.stop(appContext)
-                publishSnapshot()
-            }
+        engineHandler.post { stopStimulationInternal() }
+    }
+
+    private fun stopStimulationInternal() {
+        val dev = device
+        if (dev != null) {
+            dev.stop(null)
+        } else {
+            state = EngineState.IDLE
+            errorDetail = null
+            volume.setPlayState(false)
+            pendingFunscriptPlay = false
+            funscriptPlayback.stop()
+            RestimService.stop(appContext)
+            publishSnapshot()
         }
     }
 
@@ -600,6 +631,187 @@ class RestimEngine(context: Context) {
         engineHandler.post {
             deviceTimeoutSeconds = clip(seconds, 0.0, 120.0)
             saveSoon()
+        }
+    }
+
+    // ---------------- Funscript 播放与转换 ----------------
+
+    /** 读取并加载用户选择的 funscript 文件（可为 1D / alpha+beta / e1..e4 等）。 */
+    fun loadFunscripts(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        engineHandler.post {
+            val wasActive = funscriptPlayback.isActive
+            val loaded = ArrayList<LoadedFunscript>()
+            val failed = ArrayList<String>()
+            for (uri in uris) {
+                val name = FunscriptFileStore.displayName(appContext, uri)
+                val text = FunscriptFileStore.readText(appContext, uri)
+                if (text == null) {
+                    failed.add(name)
+                    continue
+                }
+                try {
+                    val script = Funscript.parse(text)
+                    loaded.add(LoadedFunscript(name, FunscriptRole.fromFileName(name), script))
+                } catch (e: Exception) {
+                    Log.w(TAG, "funscript parse failed: $name (${e.message})")
+                    failed.add(name)
+                }
+            }
+            if (loaded.isEmpty()) {
+                funscriptMessage = appContext.getString(
+                    R.string.funscript_load_failed_fmt, failed.joinToString(", ")
+                )
+                publishSnapshot()
+                return@post
+            }
+            if (wasActive) stopStimulationInternal()
+            funscriptPlayback.setFiles(loaded)
+            funscriptFileInfos = funscriptPlayback.fileInfos()
+            funscriptMessage = if (failed.isEmpty()) {
+                appContext.getString(R.string.funscript_loaded_fmt, loaded.size)
+            } else {
+                appContext.getString(
+                    R.string.funscript_loaded_partial_fmt, loaded.size, failed.joinToString(", ")
+                )
+            }
+            Log.i(TAG, "loaded funscript files: " +
+                loaded.joinToString { "${it.fileName}[${it.role}] pts=${it.script.pointCount}" })
+            publishSnapshot()
+        }
+    }
+
+    fun clearFunscripts() {
+        engineHandler.post {
+            val wasActive = funscriptPlayback.isActive
+            funscriptPlayback.clear()
+            funscriptFileInfos = emptyList()
+            funscriptMessage = ""
+            if (wasActive) {
+                stopStimulationInternal()
+            } else {
+                publishSnapshot()
+            }
+        }
+    }
+
+    fun setFunscriptLoop(loop: Boolean) {
+        engineHandler.post {
+            funscriptPlayback.loop = loop
+            prefs.edit().putBoolean("funscript_loop", loop).apply()
+            publishSnapshot()
+        }
+    }
+
+    /** 播放 Funscript：设备未运行时会自动启动设备，握手完成后开始时间轴。 */
+    fun playFunscript() {
+        engineHandler.post {
+            if (!funscriptPlayback.hasLoaded()) {
+                funscriptMessage = appContext.getString(R.string.funscript_no_files)
+                publishSnapshot()
+                return@post
+            }
+            if (funscriptPlayback.playing) return@post
+            val fourPhase = config.mode == DeviceMode.FOUR_PHASE
+            if (!funscriptPlayback.canPlay(fourPhase)) {
+                funscriptMessage = appContext.getString(
+                    R.string.funscript_no_playable_fmt,
+                    if (fourPhase) "e1/e2/e3/e4 或 alpha+beta" else "alpha+beta 或 1D .funscript",
+                )
+                publishSnapshot()
+                return@post
+            }
+            funscriptMessage = ""
+            if (funscriptPlayback.paused) {
+                funscriptPlayback.resume(Clock.now())
+                volume.setPlayState(true)
+                publishSnapshot()
+                return@post
+            }
+            if (state == EngineState.IDLE) {
+                if (connectionMode == ConnectionMode.WIFI && ip.trim().isEmpty()) {
+                    val err = appContext.getString(R.string.ip_empty)
+                    errorDetail = err
+                    funscriptMessage = err
+                    publishSnapshot()
+                    return@post
+                }
+                if (connectionMode == ConnectionMode.BLE && bleDeviceAddress.isNullOrEmpty()) {
+                    val err = appContext.getString(R.string.ble_no_device)
+                    errorDetail = err
+                    funscriptMessage = err
+                    publishSnapshot()
+                    return@post
+                }
+                pendingFunscriptPlay = true
+                startStimulationInternal()
+            } else if (state == EngineState.RUNNING) {
+                funscriptPlayback.play(Clock.now())
+                volume.setPlayState(true)
+                publishSnapshot()
+            } else {
+                // 正在连接/启动，等设备进入 RUNNING 后自动开始播放
+                pendingFunscriptPlay = true
+                publishSnapshot()
+            }
+        }
+    }
+
+    /** 暂停 Funscript：保持设备连接，但把输出音量降为 0（与 restim 媒体暂停一致）。 */
+    fun pauseFunscript() {
+        engineHandler.post {
+            if (!funscriptPlayback.playing) return@post
+            funscriptPlayback.pause(Clock.now())
+            volume.setPlayState(false)
+            publishSnapshot()
+        }
+    }
+
+    /** 停止 Funscript 并停止设备输出，时间轴复位到开头。 */
+    fun stopFunscript() {
+        engineHandler.post {
+            val wasActive = funscriptPlayback.isActive
+            funscriptPlayback.stop()
+            if (wasActive) {
+                stopStimulationInternal()
+            } else {
+                publishSnapshot()
+            }
+        }
+    }
+
+    fun seekFunscript(seconds: Double) {
+        engineHandler.post {
+            if (!funscriptPlayback.hasLoaded()) return@post
+            funscriptPlayback.seek(seconds, Clock.now())
+            publishSnapshot()
+        }
+    }
+
+    /** 使用已加载的 funscript 按模式转换，并写入用户选择的 SAF 目录。 */
+    fun convertFunscripts(mode: Int, randomDirectionChangeProbability: Double, treeUri: Uri) {
+        engineHandler.post {
+            try {
+                val outputs = FunscriptConvertService.convert(
+                    mode, randomDirectionChangeProbability, funscriptPlayback.loadedFiles()
+                )
+                val texts = outputs.map { it.fileName to Funscript.toJson(it.funscript) }
+                val written = FunscriptFileStore.writeFilesToTree(appContext, treeUri, texts)
+                funscriptMessage = appContext.getString(
+                    R.string.funscript_convert_ok_fmt, written.joinToString(", ")
+                )
+                Log.i(TAG, "funscript conversion mode=$mode wrote: ${written.joinToString(", ")}")
+            } catch (e: MissingFunscriptException) {
+                funscriptMessage = appContext.getString(
+                    R.string.funscript_convert_missing_fmt, e.roles.joinToString(", ")
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "funscript conversion failed: ${e.message}")
+                funscriptMessage = appContext.getString(
+                    R.string.funscript_convert_failed_fmt, e.message ?: e.javaClass.simpleName
+                )
+            }
+            publishSnapshot()
         }
     }
 
@@ -1254,6 +1466,12 @@ class RestimEngine(context: Context) {
         override fun onRunning() {
             Log.i(TAG, "device is running")
             state = EngineState.RUNNING
+            if (pendingFunscriptPlay) {
+                pendingFunscriptPlay = false
+                funscriptPlayback.play(Clock.now())
+                volume.setPlayState(true)
+                publishSnapshot()
+            }
         }
 
         override fun onStopped(reason: String?) {
@@ -1267,6 +1485,8 @@ class RestimEngine(context: Context) {
             device = null
             algorithm = null
             volume.setPlayState(false)
+            pendingFunscriptPlay = false
+            funscriptPlayback.stop()
             RestimService.stop(appContext)
             val wasBle = bleSessionAdapter != null
             bleSessionAdapter = null
@@ -1567,6 +1787,13 @@ class RestimEngine(context: Context) {
             wifiIpText = wifiIpText,
             wifiMessage = wifiMessage,
             wifiScanningDevices = wifiScanDevices,
+            funscriptFiles = funscriptFileInfos,
+            funscriptPlaying = funscriptPlayback.playing,
+            funscriptPaused = funscriptPlayback.paused,
+            funscriptLoop = funscriptPlayback.loop,
+            funscriptPosition = funscriptPlayback.positionAt(Clock.now()),
+            funscriptDuration = funscriptPlayback.duration,
+            funscriptMessage = funscriptMessage,
         )
         // 合并投递：主线程正在忙时只保留最新一帧，避免恢复后一次性补执行大量快照
         pendingSnapshot = snapshot
@@ -1608,6 +1835,7 @@ class RestimEngine(context: Context) {
         e.putFloat("pattern_duration_max", patternDurationMax.toFloat())
         e.putStringSet("random_patterns_excluded_3", excludedRandomPatterns3)
         e.putStringSet("random_patterns_excluded_4", excludedRandomPatterns4)
+        e.putBoolean("funscript_loop", funscriptPlayback.loop)
         val customArr = JSONArray()
         for (item in customFourPhasePatterns) {
             val obj = JSONObject()
