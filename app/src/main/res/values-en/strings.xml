@@ -21,6 +21,13 @@
     <!-- Phase diagram / pattern / volume -->
     <string name="pattern_generator">Pattern generator</string>
     <string name="pattern_play_mode">Playback type</string>
+    <string name="random_patterns_button">Random patterns…</string>
+    <string name="random_patterns_title">Random pattern selection</string>
+    <string name="random_patterns_hint">Only checked patterns are used in Random mode. All are selected by default.</string>
+    <string name="random_patterns_select_all">Select all</string>
+    <string name="random_patterns_clear_all">Clear all</string>
+    <string name="random_patterns_close">Close</string>
+    <string name="random_patterns_none">No selectable patterns in current mode</string>
     <string name="pattern_play_mode_fixed">Fixed</string>
     <string name="pattern_play_mode_loop">List loop</string>
     <string name="pattern_play_mode_random">Random</string>

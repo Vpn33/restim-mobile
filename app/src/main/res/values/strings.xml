@@ -21,6 +21,13 @@
     <!-- 相位图/图案/音量 -->
     <string name="pattern_generator">图案生成器</string>
     <string name="pattern_play_mode">播放类型</string>
+    <string name="random_patterns_button">随机图案选择…</string>
+    <string name="random_patterns_title">随机图案选择</string>
+    <string name="random_patterns_hint">仅勾选的图案会参与“随机”播放，默认全选。</string>
+    <string name="random_patterns_select_all">全选</string>
+    <string name="random_patterns_clear_all">全不选</string>
+    <string name="random_patterns_close">关闭</string>
+    <string name="random_patterns_none">当前模式没有可选择的图案</string>
     <string name="pattern_play_mode_fixed">固定</string>
     <string name="pattern_play_mode_loop">列表循环</string>
     <string name="pattern_play_mode_random">随机</string>

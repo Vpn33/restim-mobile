@@ -45,6 +45,7 @@ import com.restim.mobile.ui.FourPhaseView
 import com.restim.mobile.ui.Palette
 import com.restim.mobile.ui.Panel
 import com.restim.mobile.ui.PulsePanelBuilder
+import com.restim.mobile.ui.RandomPatternSelector
 import com.restim.mobile.ui.SliderRow
 import com.restim.mobile.ui.ThreePhaseView
 import com.restim.mobile.ui.VolumeBarView
@@ -361,6 +362,24 @@ class MainActivity : Activity() {
         playModeRow.addView(playModeGroup)
         patternCard.addView(playModeRow)
 
+        // 随机模式：选择参与随机的图案
+        val randomSelectionRow = horizontalLayout().apply {
+            setPadding(0, dpPx(4f), 0, 0)
+        }
+        val randomSelectionButton = Button(this).apply {
+            text = getString(R.string.random_patterns_button)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dpPx(40f)
+            )
+            setOnClickListener {
+                RandomPatternSelector.show(this@MainActivity, engine)
+            }
+        }
+        randomSelectionRow.addView(randomSelectionButton)
+        patternCard.addView(randomSelectionRow)
+
         val durationSection = verticalLayout()
         val rbDurFixed = patternRadio(R.string.pattern_duration_type_fixed)
         val rbDurRandom = patternRadio(R.string.pattern_duration_type_random)
@@ -399,6 +418,7 @@ class MainActivity : Activity() {
                 else -> 0
             }
             durationSection.visibility = if (mode == 0) View.GONE else View.VISIBLE
+            randomSelectionRow.visibility = if (mode == 2) View.VISIBLE else View.GONE
             val randomDuration = durationTypeGroup.checkedRadioButtonId == rbDurRandom.id
             fixedDurationRow.visibility = if (randomDuration) View.GONE else View.VISIBLE
             minDurationRow.visibility = if (randomDuration) View.VISIBLE else View.GONE

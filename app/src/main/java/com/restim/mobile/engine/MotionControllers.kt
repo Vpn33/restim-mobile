@@ -48,6 +48,8 @@ class PatternPlaybackScheduler(patternCount: Int) {
 
     private var remaining = 0.0
     private val rng = Random()
+    /** 随机模式下允许选中的图案索引；null 表示默认全部（索引 1 之后）。 */
+    private var allowedRandomIndices: Set<Int>? = null
 
     init {
         remaining = nextDuration()
@@ -78,17 +80,33 @@ class PatternPlaybackScheduler(patternCount: Int) {
         this.minDurationSeconds = mn
         this.maxDurationSeconds = mx
         if (modeChanged || durationChanged) {
-            // 切换到自动模式时，若当前是鼠标图案则从图案列表第一个开始
+            // 切换到自动模式时，若当前是鼠标图案则从第一个可用图案开始
             if (this.playMode != PatternPlayMode.FIXED && currentIndex == 0 && patternCount > 1) {
-                currentIndex = 1
+                currentIndex = if (this.playMode == PatternPlayMode.RANDOM) {
+                    firstAllowedRandomIndex()
+                } else {
+                    1
+                }
             }
             remaining = nextDuration()
         }
     }
 
+    /** 随机模式下第一个允许选中的图案索引；显式全不选时返回当前索引。 */
+    private fun firstAllowedRandomIndex(): Int {
+        val allowed = allowedRandomIndices ?: return 1
+        return allowed.filter { it in 1 until patternCount }.minOrNull() ?: currentIndex
+    }
+
+    /** 设置随机模式可选的图案索引集合（索引 0 的鼠标图案始终不参与自动切换）。 */
+    fun setRandomAllowedIndices(indices: Set<Int>) {
+        allowedRandomIndices = indices.filter { it in 1 until patternCount }.toSet()
+    }
+
     /** 图案列表数量变化（例如新增/删除自定义图案）后同步调度器状态。 */
     fun updatePatternCount(count: Int) {
         patternCount = count.coerceAtLeast(1)
+        allowedRandomIndices = allowedRandomIndices?.filter { it in 1 until patternCount }?.toSet()
         if (currentIndex >= patternCount) {
             currentIndex = (patternCount - 1).coerceAtLeast(0)
         }
@@ -115,18 +133,25 @@ class PatternPlaybackScheduler(patternCount: Int) {
             PatternPlayMode.RANDOM -> randomNext()
             else -> return null
         }
+        if (next == null) {
+            // 没有可随机切换的图案：保持当前图案，等待下一个时长间隔再尝试
+            remaining = nextDuration()
+            return null
+        }
         currentIndex = next
         remaining = nextDuration()
         return next
     }
 
-    private fun randomNext(): Int {
-        val size = patternCount - 1
-        if (size <= 1) return 1
-        val currentOffset = (currentIndex - 1).coerceIn(0, size - 1)
-        var pick = rng.nextInt(size - 1)
-        if (pick >= currentOffset) pick++
-        return 1 + pick
+    private fun randomNext(): Int? {
+        val candidates = allowedRandomIndices?.filter { it in 1 until patternCount }
+            ?: (1 until patternCount).toList()
+        if (candidates.isEmpty()) return null
+        if (candidates.size == 1) {
+            return if (candidates[0] == currentIndex) null else candidates[0]
+        }
+        val pool = candidates.filter { it != currentIndex }.ifEmpty { candidates }
+        return pool[rng.nextInt(pool.size)]
     }
 
     private fun nextDuration(): Double {
@@ -186,6 +211,15 @@ class ThreePhaseMotion(private val axes: EngineAxes) {
         val p = patterns.getOrNull(index) ?: return
         playback.select(index)
         applyPattern(p)
+    }
+
+    /** 设置随机模式下可参与切换的图案名称集合。 */
+    fun setRandomPatternSelection(selectedNames: Set<String>) {
+        val indices = HashSet<Int>()
+        for (i in 1 until patterns.size) {
+            if (patterns[i].name in selectedNames) indices.add(i)
+        }
+        playback.setRandomAllowedIndices(indices)
     }
 
     private fun applyPattern(p: ThreePhasePattern) {
@@ -333,6 +367,15 @@ class FourPhaseMotion(private val axes: EngineAxes) {
         val p = patterns.getOrNull(index) ?: return
         playback.select(index)
         currentPattern = p
+    }
+
+    /** 设置随机模式下可参与切换的图案名称集合。 */
+    fun setRandomPatternSelection(selectedNames: Set<String>) {
+        val indices = HashSet<Int>()
+        for (i in 1 until patterns.size) {
+            if (patterns[i].name in selectedNames) indices.add(i)
+        }
+        playback.setRandomAllowedIndices(indices)
     }
 
     fun applyVelocity(v: Double) {

@@ -112,6 +112,12 @@ class RestimEngine(context: Context) {
     @Volatile
     var patternDurationMax: Double = 60.0
         private set
+    /** 三相随机模式中未勾选（不参与随机）的图案名称（持久化）。 */
+    @Volatile
+    private var excludedRandomPatterns3: Set<String> = emptySet()
+    /** 四相随机模式中未勾选（不参与随机）的图案名称（持久化）。 */
+    @Volatile
+    private var excludedRandomPatterns4: Set<String> = emptySet()
 
     /** 已选择的蓝牙设备地址/名称（持久化）。 */
     @Volatile
@@ -309,6 +315,7 @@ class RestimEngine(context: Context) {
         motion3 = ThreePhaseMotion(axes)
         motion4 = FourPhaseMotion(axes)
         loadCustomFourPhasePatterns()
+        loadRandomPatternSelection()
         applyPatternPlayback()
 
         loadSensors()
@@ -596,6 +603,85 @@ class RestimEngine(context: Context) {
         }
     }
 
+    // ---------------- 随机模式图案选择 ----------------
+
+    /** 当前模式下可参与随机播放的候选图案名称（不包含索引 0 的鼠标/触控图案）。 */
+    fun currentRandomPatternNames(): List<String> {
+        val names: List<String> = if (config.mode == DeviceMode.FOUR_PHASE) {
+            motion4.patterns.map { it.name }
+        } else {
+            motion3.patterns.map { it.name }
+        }
+        return if (names.size <= 1) emptyList() else names.drop(1)
+    }
+
+    fun isRandomPatternEnabled(patternName: String): Boolean {
+        val excluded = if (config.mode == DeviceMode.FOUR_PHASE) {
+            excludedRandomPatterns4
+        } else {
+            excludedRandomPatterns3
+        }
+        return patternName !in excluded
+    }
+
+    /** 勾选/取消某个图案是否参与随机播放。 */
+    fun setRandomPatternEnabled(patternName: String, enabled: Boolean) {
+        engineHandler.post {
+            val four = config.mode == DeviceMode.FOUR_PHASE
+            val current = if (four) excludedRandomPatterns4 else excludedRandomPatterns3
+            val next = if (enabled) current - patternName else current + patternName
+            if (four) excludedRandomPatterns4 = next else excludedRandomPatterns3 = next
+            applyRandomPatternSelection()
+            saveSoon()
+        }
+    }
+
+    /** 批量勾选/取消若干图案是否参与随机播放。 */
+    fun setRandomPatternsEnabled(patternNames: Collection<String>, enabled: Boolean) {
+        engineHandler.post {
+            val four = config.mode == DeviceMode.FOUR_PHASE
+            val current = if (four) excludedRandomPatterns4 else excludedRandomPatterns3
+            val names = patternNames.toSet()
+            val next = if (enabled) current - names else current + names
+            if (four) excludedRandomPatterns4 = next else excludedRandomPatterns3 = next
+            applyRandomPatternSelection()
+            saveSoon()
+        }
+    }
+
+    private fun loadRandomPatternSelection() {
+        excludedRandomPatterns3 = prefs.getStringSet("random_patterns_excluded_3", emptySet())
+            ?.toSet() ?: emptySet()
+        excludedRandomPatterns4 = prefs.getStringSet("random_patterns_excluded_4", emptySet())
+            ?.toSet() ?: emptySet()
+        pruneRandomExcludedNames()
+        applyRandomPatternSelection()
+    }
+
+    /** 清理已不存在的图案名称（例如被删除的自定义图案）。 */
+    private fun pruneRandomExcludedNames() {
+        val names3 = motion3.patterns.map { it.name }.toSet()
+        val names4 = motion4.patterns.map { it.name }.toSet()
+        excludedRandomPatterns3 = excludedRandomPatterns3.filter { it in names3 }.toSet()
+        excludedRandomPatterns4 = excludedRandomPatterns4.filter { it in names4 }.toSet()
+    }
+
+    /** 根据已排除的名称重新计算三相/四相随机可选索引，默认未排除的图案全部参与随机。 */
+    private fun applyRandomPatternSelection() {
+        val selected3 = HashSet<String>()
+        for (i in 1 until motion3.patterns.size) {
+            val name = motion3.patterns[i].name
+            if (name !in excludedRandomPatterns3) selected3.add(name)
+        }
+        motion3.setRandomPatternSelection(selected3)
+        val selected4 = HashSet<String>()
+        for (i in 1 until motion4.patterns.size) {
+            val name = motion4.patterns[i].name
+            if (name !in excludedRandomPatterns4) selected4.add(name)
+        }
+        motion4.setRandomPatternSelection(selected4)
+    }
+
     // ---------------- 四相自定义图案队列 ----------------
 
     /**
@@ -662,6 +748,8 @@ class RestimEngine(context: Context) {
     private fun applyCustomFourPhasePatterns(list: List<CustomFourPhasePattern>) {
         customFourPhasePatterns = list
         motion4.setCustomPatterns(list.map { it.name to it.points })
+        pruneRandomExcludedNames()
+        applyRandomPatternSelection()
         saveAll()
         publishSnapshot()
     }
@@ -1517,6 +1605,8 @@ class RestimEngine(context: Context) {
         e.putFloat("pattern_duration_fixed", patternDurationFixed.toFloat())
         e.putFloat("pattern_duration_min", patternDurationMin.toFloat())
         e.putFloat("pattern_duration_max", patternDurationMax.toFloat())
+        e.putStringSet("random_patterns_excluded_3", excludedRandomPatterns3)
+        e.putStringSet("random_patterns_excluded_4", excludedRandomPatterns4)
         val customArr = JSONArray()
         for (item in customFourPhasePatterns) {
             val obj = JSONObject()
