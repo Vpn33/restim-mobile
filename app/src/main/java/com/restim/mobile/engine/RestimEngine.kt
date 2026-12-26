@@ -23,6 +23,8 @@ import com.restim.mobile.math.asBool
 import com.restim.mobile.math.clip
 import com.restim.mobile.math.constrain4pAmplitudes
 import com.restim.mobile.math.norm2
+import com.restim.mobile.pattern.CustomFourPhasePattern
+import com.restim.mobile.pattern.FourPhasePointCatalog
 import com.restim.mobile.proto.OutputMode
 import com.restim.mobile.sensor.As5311Data
 import com.restim.mobile.sensor.CivetBleSensor
@@ -30,6 +32,8 @@ import com.restim.mobile.sensor.ImuData
 import com.restim.mobile.sensor.PressureData
 import com.restim.mobile.sensor.PressureSource
 import com.restim.mobile.sensor.SensorManager
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.atan2
 import kotlin.math.max
@@ -115,6 +119,11 @@ class RestimEngine(context: Context) {
         private set
     @Volatile
     var bleDeviceName: String? = null
+        private set
+
+    /** 用户保存的四相自定义图案队列（持久化）。 */
+    @Volatile
+    var customFourPhasePatterns: List<CustomFourPhasePattern> = emptyList()
         private set
 
     @Volatile
@@ -299,6 +308,7 @@ class RestimEngine(context: Context) {
         )
         motion3 = ThreePhaseMotion(axes)
         motion4 = FourPhaseMotion(axes)
+        loadCustomFourPhasePatterns()
         applyPatternPlayback()
 
         loadSensors()
@@ -584,6 +594,107 @@ class RestimEngine(context: Context) {
             deviceTimeoutSeconds = clip(seconds, 0.0, 120.0)
             saveSoon()
         }
+    }
+
+    // ---------------- 四相自定义图案队列 ----------------
+
+    /**
+     * 保存或更新一个自定义四相图案。
+     * originalName 为 null 表示新建；否则替换同名旧图案（允许改名）。
+     * 回调在主线程执行，error 为 null 表示成功。
+     */
+    fun saveCustomFourPhasePattern(
+        originalName: String?,
+        nameIn: String,
+        points: List<String>,
+        onResult: (String?) -> Unit,
+    ) {
+        engineHandler.post {
+            val name = nameIn.trim()
+            if (name.isEmpty()) {
+                val err = appContext.getString(R.string.custom_pattern_name_empty)
+                mainHandler.post { onResult(err) }
+                return@post
+            }
+            if (points.isEmpty() || points.any { FourPhasePointCatalog.vector(it) == null }) {
+                val err = appContext.getString(R.string.custom_pattern_seq_empty)
+                mainHandler.post { onResult(err) }
+                return@post
+            }
+            val list = customFourPhasePatterns.toMutableList()
+            val existingIndex = if (originalName != null) {
+                list.indexOfFirst { it.name == originalName }
+            } else {
+                -1
+            }
+            val collisionIndex = list.indexOfFirst { it.name == name }
+            if (collisionIndex >= 0 && collisionIndex != existingIndex) {
+                val err = appContext.getString(R.string.custom_pattern_name_exists)
+                mainHandler.post { onResult(err) }
+                return@post
+            }
+            val item = CustomFourPhasePattern(name, points.toList())
+            if (existingIndex >= 0) {
+                list[existingIndex] = item
+            } else {
+                list.add(item)
+            }
+            applyCustomFourPhasePatterns(list)
+            Log.i(TAG, "saved custom four-phase pattern '$name' points=${points.joinToString("→")}")
+            mainHandler.post { onResult(null) }
+        }
+    }
+
+    /** 删除指定名称的自定义四相图案。回调在主线程执行。 */
+    fun deleteCustomFourPhasePattern(name: String, onResult: (String?) -> Unit) {
+        engineHandler.post {
+            val list = customFourPhasePatterns.toMutableList()
+            if (!list.removeAll { it.name == name }) {
+                mainHandler.post { onResult(appContext.getString(R.string.custom_pattern_not_found)) }
+                return@post
+            }
+            applyCustomFourPhasePatterns(list)
+            Log.i(TAG, "deleted custom four-phase pattern '$name'")
+            mainHandler.post { onResult(null) }
+        }
+    }
+
+    private fun applyCustomFourPhasePatterns(list: List<CustomFourPhasePattern>) {
+        customFourPhasePatterns = list
+        motion4.setCustomPatterns(list.map { it.name to it.points })
+        saveAll()
+        publishSnapshot()
+    }
+
+    private fun loadCustomFourPhasePatterns() {
+        val raw = prefs.getString("fourphase_custom_patterns", null) ?: return
+        val list = ArrayList<CustomFourPhasePattern>()
+        try {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name", "").trim()
+                if (name.isEmpty() || list.any { it.name == name }) continue
+                val ptsArr = obj.optJSONArray("points") ?: continue
+                val pts = ArrayList<String>()
+                var valid = true
+                for (j in 0 until ptsArr.length()) {
+                    val key = ptsArr.optString(j, "")
+                    if (FourPhasePointCatalog.vector(key) == null) {
+                        valid = false
+                        break
+                    }
+                    pts.add(key)
+                }
+                if (valid && pts.isNotEmpty()) {
+                    list.add(CustomFourPhasePattern(name, pts))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "failed to parse custom four-phase patterns: ${e.message}")
+        }
+        customFourPhasePatterns = list
+        motion4.setCustomPatterns(list.map { it.name to it.points })
     }
 
     fun setConnectionMode(mode: Int) {
@@ -1406,6 +1517,14 @@ class RestimEngine(context: Context) {
         e.putFloat("pattern_duration_fixed", patternDurationFixed.toFloat())
         e.putFloat("pattern_duration_min", patternDurationMin.toFloat())
         e.putFloat("pattern_duration_max", patternDurationMax.toFloat())
+        val customArr = JSONArray()
+        for (item in customFourPhasePatterns) {
+            val obj = JSONObject()
+            obj.put("name", item.name)
+            obj.put("points", JSONArray(item.points))
+            customArr.put(obj)
+        }
+        e.putString("fourphase_custom_patterns", customArr.toString())
         e.putInt("device_mode", config.mode.ordinal)
         e.putFloat("device_config_min_freq", config.minFrequency.toFloat())
         e.putFloat("device_config_max_freq", config.maxFrequency.toFloat())

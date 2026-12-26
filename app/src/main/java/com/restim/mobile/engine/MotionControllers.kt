@@ -5,6 +5,7 @@ import com.restim.mobile.pattern.FourPhasePattern
 import com.restim.mobile.pattern.MousePattern3
 import com.restim.mobile.pattern.MousePattern4
 import com.restim.mobile.pattern.ThreePhasePattern
+import com.restim.mobile.pattern.createCustomFourPhasePattern
 import com.restim.mobile.pattern.createFourPhasePatterns
 import com.restim.mobile.pattern.createThreePhasePatterns
 import java.util.Random
@@ -29,7 +30,8 @@ object PatternDurationType {
  * - RANDOM：按播放时间从图案列表中随机选择
  * 自动切换只使用索引 1 之后的图案，不包含索引 0 的鼠标/触控交互图案。
  */
-class PatternPlaybackScheduler(private val patternCount: Int) {
+class PatternPlaybackScheduler(patternCount: Int) {
+    private var patternCount: Int = patternCount.coerceAtLeast(1)
     var playMode: Int = PatternPlayMode.FIXED
         private set
     var durationType: Int = PatternDurationType.FIXED
@@ -81,6 +83,14 @@ class PatternPlaybackScheduler(private val patternCount: Int) {
                 currentIndex = 1
             }
             remaining = nextDuration()
+        }
+    }
+
+    /** 图案列表数量变化（例如新增/删除自定义图案）后同步调度器状态。 */
+    fun updatePatternCount(count: Int) {
+        patternCount = count.coerceAtLeast(1)
+        if (currentIndex >= patternCount) {
+            currentIndex = (patternCount - 1).coerceAtLeast(0)
         }
     }
 
@@ -253,7 +263,8 @@ class ThreePhaseMotion(private val axes: EngineAxes) {
  */
 class FourPhaseMotion(private val axes: EngineAxes) {
     val mousePattern = MousePattern4(axes.intensityA, axes.intensityB, axes.intensityC, axes.intensityD)
-    val patterns: List<FourPhasePattern> = createFourPhasePatterns(mousePattern)
+    private val builtInPatterns: List<FourPhasePattern> = createFourPhasePatterns(mousePattern)
+    val patterns: MutableList<FourPhasePattern> = builtInPatterns.toMutableList()
     var currentPattern: FourPhasePattern = mousePattern
         private set
     var velocity: Double = 1.0
@@ -264,6 +275,39 @@ class FourPhaseMotion(private val axes: EngineAxes) {
 
     /** 当前图案在列表中的索引（与下拉框同步）。 */
     val patternIndex: Int get() = playback.currentIndex
+
+    /** 重建自定义图案列表（追加在内置图案之后），并尽量保持当前选中的图案。 */
+    fun setCustomPatterns(customPatterns: List<Pair<String, List<String>>>) {
+        val oldCurrent = currentPattern
+        val oldIndex = playback.currentIndex
+        val wasCustomCurrent = oldIndex >= builtInPatterns.size
+        patterns.clear()
+        patterns.addAll(builtInPatterns)
+        for ((name, keys) in customPatterns) {
+            createCustomFourPhasePattern(name, keys)?.let { patterns.add(it) }
+        }
+        playback.updatePatternCount(patterns.size)
+        if (wasCustomCurrent) {
+            val sameNameIndex = patterns.indices.firstOrNull {
+                it >= builtInPatterns.size && patterns[it].name == oldCurrent.name
+            }
+            val target = sameNameIndex ?: when {
+                oldIndex < patterns.size -> oldIndex
+                patterns.size > 1 -> 1
+                else -> 0
+            }
+            playback.select(target)
+            currentPattern = patterns[target]
+        } else {
+            val idx = playback.currentIndex
+            if (idx in patterns.indices) {
+                currentPattern = patterns[idx]
+            } else {
+                playback.select(0)
+                currentPattern = mousePattern
+            }
+        }
+    }
 
     fun configurePlayback(
         playMode: Int,

@@ -309,6 +309,28 @@
     <string name="wifi_status_none">设备 WiFi 状态：暂无</string>
     <string name="wifi_status_fmt">设备 WiFi 状态：%s</string>
 
+    <!-- 四相自定义图案队列 -->
+    <string name="custom_pattern_button">自定义图案队列…</string>
+    <string name="custom_pattern_title">自定义图案队列</string>
+    <string name="custom_pattern_existing">编辑已有自定义图案</string>
+    <string name="custom_pattern_new">＋ 新建图案</string>
+    <string name="custom_pattern_name">图案名称</string>
+    <string name="custom_pattern_name_hint">例如：我的 A→B 循环</string>
+    <string name="custom_pattern_sequence">图案队列（点击下方顶点追加）</string>
+    <string name="custom_pattern_empty_seq">尚未添加顶点</string>
+    <string name="custom_pattern_undo">撤销</string>
+    <string name="custom_pattern_clear">清空</string>
+    <string name="custom_pattern_delete">删除</string>
+    <string name="custom_pattern_save">保存</string>
+    <string name="custom_pattern_close">关闭</string>
+    <string name="custom_pattern_segment_hint">相邻顶点之间线性过渡，每段约 2 秒（受速度影响）。保存后会出现在图案生成器列表中。</string>
+    <string name="custom_pattern_name_empty">请输入图案名称</string>
+    <string name="custom_pattern_seq_empty">请至少添加一个顶点</string>
+    <string name="custom_pattern_name_exists">已存在同名自定义图案</string>
+    <string name="custom_pattern_not_found">自定义图案不存在</string>
+    <string name="custom_pattern_saved">已保存，可在图案生成器中选择</string>
+    <string name="custom_pattern_deleted">已删除</string>
+
     <!-- 后台输出服务 -->
     <string name="service_channel_name">设备输出</string>
     <string name="service_channel_desc">保持设备连接与输出在后台持续运行</string>

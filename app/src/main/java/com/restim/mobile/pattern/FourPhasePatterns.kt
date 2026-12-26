@@ -104,6 +104,50 @@ object FourPhasePoints {
     val CENTER = doubleArrayOf(1.0, 1.0, 1.0, 1.0)
 }
 
+/** 自定义四相图案：由若干顶点名称按顺序组成队列。 */
+data class CustomFourPhasePattern(val name: String, val points: List<String>)
+
+/** 自定义图案队列可用的顶点目录（名称 → 四维强度向量）。 */
+object FourPhasePointCatalog {
+    val names: List<String> = listOf(
+        "A", "B", "C", "D",
+        "AB", "AC", "AD", "BC", "BD", "CD",
+        "ABC", "ABD", "ACD", "BCD",
+        "CENTER",
+    )
+
+    private val vectors: Map<String, DoubleArray> = mapOf(
+        "A" to FourPhasePoints.A,
+        "B" to FourPhasePoints.B,
+        "C" to FourPhasePoints.C,
+        "D" to FourPhasePoints.D,
+        "AB" to FourPhasePoints.AB,
+        "AC" to FourPhasePoints.AC,
+        "AD" to FourPhasePoints.AD,
+        "BC" to FourPhasePoints.BC,
+        "BD" to FourPhasePoints.BD,
+        "CD" to FourPhasePoints.CD,
+        "ABC" to FourPhasePoints.ABC,
+        "ABD" to FourPhasePoints.ABD,
+        "ACD" to FourPhasePoints.ACD,
+        "BCD" to FourPhasePoints.BCD,
+        "CENTER" to FourPhasePoints.CENTER,
+    )
+
+    fun vector(name: String): DoubleArray? = vectors[name]
+}
+
+/** 根据顶点名称列表创建自定义四相序列图案；存在非法或空队列时返回 null。 */
+fun createCustomFourPhasePattern(name: String, pointNames: List<String>): SequencePattern? {
+    if (pointNames.isEmpty()) return null
+    val vectors = ArrayList<DoubleArray>(pointNames.size)
+    for (key in pointNames) {
+        val v = FourPhasePointCatalog.vector(key) ?: return null
+        vectors.add(v)
+    }
+    return SequencePattern(name, vectors)
+}
+
 /** 创建与原版顺序一致的四相图案列表。 */
 fun createFourPhasePatterns(mouse: MousePattern4): List<FourPhasePattern> {
     val P = FourPhasePoints

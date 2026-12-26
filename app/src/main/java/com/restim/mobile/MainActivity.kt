@@ -38,6 +38,7 @@ import com.restim.mobile.engine.RestimEngine
 import com.restim.mobile.engine.UiSnapshot
 import com.restim.mobile.sensor.PressureSource
 import com.restim.mobile.ui.ABPanelBuilder
+import com.restim.mobile.ui.CustomFourPhasePatternEditor
 import com.restim.mobile.ui.DeviceStatsPanel
 import com.restim.mobile.ui.EditNumberRow
 import com.restim.mobile.ui.FourPhaseView
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var threeView: ThreePhaseView
     private lateinit var fourView: FourPhaseView
     private lateinit var patternSpinner: Spinner
+    private lateinit var customPatternRow: LinearLayout
     private lateinit var velocityRow: SliderRow
     private lateinit var volumeBar: VolumeBarView
     private lateinit var volumeRow: SliderRow
@@ -309,6 +311,26 @@ class MainActivity : Activity() {
         }
         patternRow.addView(patternSpinner)
         patternCard.addView(patternRow)
+
+        // 四相自定义图案队列入口（仅四相模式显示）
+        customPatternRow = horizontalLayout().apply {
+            setPadding(0, dpPx(4f), 0, 0)
+        }
+        val customPatternButton = Button(this).apply {
+            text = getString(R.string.custom_pattern_button)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            isAllCaps = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dpPx(40f)
+            )
+            setOnClickListener {
+                CustomFourPhasePatternEditor.show(this@MainActivity, engine) {
+                    rebuildPatternSpinner()
+                }
+            }
+        }
+        customPatternRow.addView(customPatternButton)
+        patternCard.addView(customPatternRow)
 
         // 播放类型 / 播放时间
         fun patternRadio(textRes: Int): RadioButton = RadioButton(this).apply {
@@ -582,11 +604,16 @@ class MainActivity : Activity() {
         } else {
             engine.motion3.patterns.map { it.name }
         }
+        val currentIndex = if (mode == DeviceMode.FOUR_PHASE) {
+            engine.motion4.patternIndex
+        } else {
+            engine.motion3.patternIndex
+        }
         suppressPatternCallback = true
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, names)
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         patternSpinner.adapter = adapter
-        patternSpinner.setSelection(0)
+        patternSpinner.setSelection(currentIndex.coerceIn(0, (names.size - 1).coerceAtLeast(0)))
         lastSnapshotPatternIndex = -1
         suppressPatternCallback = false
     }
@@ -595,6 +622,7 @@ class MainActivity : Activity() {
         val four = engine.config.mode == DeviceMode.FOUR_PHASE
         threeView.visibility = if (four) View.GONE else View.VISIBLE
         fourView.visibility = if (four) View.VISIBLE else View.GONE
+        customPatternRow.visibility = if (four) View.VISIBLE else View.GONE
     }
 
     // ---------------- 快照渲染 ----------------

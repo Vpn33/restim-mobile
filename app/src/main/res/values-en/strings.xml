@@ -309,6 +309,28 @@
     <string name="wifi_status_none">Device WiFi status: none</string>
     <string name="wifi_status_fmt">Device WiFi status: %s</string>
 
+    <!-- Custom four-phase pattern queue -->
+    <string name="custom_pattern_button">Custom pattern queue…</string>
+    <string name="custom_pattern_title">Custom pattern queue</string>
+    <string name="custom_pattern_existing">Edit existing custom pattern</string>
+    <string name="custom_pattern_new">+ New pattern</string>
+    <string name="custom_pattern_name">Pattern name</string>
+    <string name="custom_pattern_name_hint">e.g. My A→B loop</string>
+    <string name="custom_pattern_sequence">Pattern queue (tap a point below to append)</string>
+    <string name="custom_pattern_empty_seq">No points added yet</string>
+    <string name="custom_pattern_undo">Undo</string>
+    <string name="custom_pattern_clear">Clear</string>
+    <string name="custom_pattern_delete">Delete</string>
+    <string name="custom_pattern_save">Save</string>
+    <string name="custom_pattern_close">Close</string>
+    <string name="custom_pattern_segment_hint">Linear transition between adjacent points, about 2 s per segment (affected by speed). Saved patterns appear in the pattern generator list.</string>
+    <string name="custom_pattern_name_empty">Please enter a pattern name</string>
+    <string name="custom_pattern_seq_empty">Please add at least one point</string>
+    <string name="custom_pattern_name_exists">A custom pattern with this name already exists</string>
+    <string name="custom_pattern_not_found">Custom pattern not found</string>
+    <string name="custom_pattern_saved">Saved. Select it in the pattern generator.</string>
+    <string name="custom_pattern_deleted">Deleted</string>
+
     <!-- Background output service -->
     <string name="service_channel_name">Device output</string>
     <string name="service_channel_desc">Keep device connection and output running in background</string>
