@@ -308,4 +308,10 @@
     <string name="wifi_ip_read_failed_fmt">读取设备 IP 失败：%s</string>
     <string name="wifi_status_none">设备 WiFi 状态：暂无</string>
     <string name="wifi_status_fmt">设备 WiFi 状态：%s</string>
+
+    <!-- 后台输出服务 -->
+    <string name="service_channel_name">设备输出</string>
+    <string name="service_channel_desc">保持设备连接与输出在后台持续运行</string>
+    <string name="service_title">Restim 正在输出</string>
+    <string name="service_text">保持设备连接，点击返回应用</string>
 </resources>

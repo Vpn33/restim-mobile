@@ -17,6 +17,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import android.os.Handler
+import android.util.Log
 import java.nio.charset.StandardCharsets
 import java.util.UUID
 import kotlin.math.max
@@ -51,6 +52,7 @@ class BleFocStimLink(
     }
 
     companion object {
+        private const val TAG = "BleFocStimLink"
         const val TARGET_DEVICE_NAME = "FOC-Stim"
 
         val SERVICE_UUID: UUID = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb")
@@ -230,6 +232,10 @@ class BleFocStimLink(
 
     fun connect(address: String) {
         stopScan()
+        if (!manualDisconnect && state == STATE_CONNECTING && targetAddress == address) {
+            // 已经在该地址的连接流程中，避免重试时打断正在进行的连接
+            return
+        }
         manualDisconnect = false
         connectRetries = 0
         targetAddress = address
@@ -292,6 +298,7 @@ class BleFocStimLink(
     }
 
     private fun handleConnectFailure(reason: String?) {
+        Log.w(TAG, "connect failure: ${reason ?: "unknown"} retries=$connectRetries")
         cancelConnectTimeout()
         closeGattInternal()
         val address = targetAddress
@@ -362,6 +369,7 @@ class BleFocStimLink(
                         setState(STATE_DISCONNECTED)
                         listener.onDisconnected(null)
                     } else if (state == STATE_CONNECTED) {
+                        Log.w(TAG, "GATT disconnected unexpectedly (status $status)")
                         closeGattInternal()
                         setState(STATE_DISCONNECTED)
                         listener.onDisconnected("disconnected (status $status)")
@@ -569,6 +577,11 @@ class BleFocStimLink(
         if (g != gatt || state == STATE_CONNECTED) return
         cancelSetupTimeout()
         waitingForMtu = false
+        try {
+            g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        } catch (_: Exception) {
+        }
+        Log.i(TAG, "GATT ready, mtu=$mtu")
         setState(STATE_CONNECTED)
         listener.onConnected()
     }
@@ -660,6 +673,7 @@ class BleFocStimLink(
 
     private fun handleLinkLost(reason: String) {
         if (state != STATE_CONNECTED) return
+        Log.w(TAG, "link lost: $reason")
         closeGattInternal()
         setState(STATE_DISCONNECTED)
         listener.onDisconnected(reason)

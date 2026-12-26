@@ -10,6 +10,7 @@ import android.content.res.ColorStateList
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -638,6 +639,9 @@ class MainActivity : Activity() {
         if (status != lastStatusText) {
             lastStatusText = status
             statusText.text = status
+            if (snapshot.state == EngineState.IDLE && !snapshot.errorDetail.isNullOrEmpty()) {
+                Log.e("MainActivity", "status error: ${snapshot.errorDetail}")
+            }
         }
 
         // 开始/停止按钮

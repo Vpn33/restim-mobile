@@ -308,4 +308,10 @@
     <string name="wifi_ip_read_failed_fmt">Failed to read device IP: %s</string>
     <string name="wifi_status_none">Device WiFi status: none</string>
     <string name="wifi_status_fmt">Device WiFi status: %s</string>
+
+    <!-- Background output service -->
+    <string name="service_channel_name">Device output</string>
+    <string name="service_channel_desc">Keep device connection and output running in background</string>
+    <string name="service_title">Restim is running</string>
+    <string name="service_text">Keeping device connection active; tap to return to app</string>
 </resources>

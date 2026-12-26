@@ -1,6 +1,7 @@
 package com.restim.mobile.device
 
 import android.os.Handler
+import android.util.Log
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -11,7 +12,7 @@ class TcpTransport(
     private val port: Int,
     private val handler: Handler,
 ) : DeviceTransport {
-
+    private val TAG = "TcpTransport"
     override var listener: DeviceTransport.Listener? = null
 
     @Volatile
@@ -27,6 +28,7 @@ class TcpTransport(
                 s = Socket()
                 s.tcpNoDelay = true
                 s.connect(InetSocketAddress(host, port), 3000)
+                Log.i(TAG, "connected to $host:$port")
                 val connectedSocket = s
                 handler.post {
                     if (stopped) {
@@ -52,6 +54,7 @@ class TcpTransport(
                     handler.post { if (!stopped) listener?.onBytes(chunk) }
                 }
                 if (!stopped) {
+                    Log.w(TAG, "connection closed by peer")
                     handler.post { if (!stopped) listener?.onClosed("connection closed") }
                 }
             } catch (e: Exception) {
@@ -61,6 +64,7 @@ class TcpTransport(
                 }
                 if (!stopped) {
                     val reason = e.message ?: e.javaClass.simpleName
+                    Log.w(TAG, "connect failed: $reason")
                     handler.post { if (!stopped) listener?.onClosed(reason) }
                 }
             }
@@ -76,6 +80,7 @@ class TcpTransport(
             out.flush()
             true
         } catch (e: IOException) {
+            Log.w(TAG, "write failed: ${e.message}")
             if (!stopped) {
                 handler.post { if (!stopped) listener?.onClosed(e.message ?: "write failed") }
             }

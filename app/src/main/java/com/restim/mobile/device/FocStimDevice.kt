@@ -1,6 +1,7 @@
 package com.restim.mobile.device
 
 import android.os.Handler
+import android.util.Log
 import com.restim.mobile.math.Clock
 import com.restim.mobile.math.ComplexNumber
 import com.restim.mobile.proto.Hdlc
@@ -92,21 +93,31 @@ class FocStimDevice(
     private var lastFailureReason: String? = null
     /** 会话代号：用于忽略 stop/start 之后仍被触发的旧重连回调。 */
     private var sessionToken = 0
+    /** 启动请求收到 ERROR_ALREADY_PLAYING 后的重试次数。 */
+    private var alreadyPlayingRetries = 0
 
     var updatesSent = 0
         private set
 
     companion object {
+        private const val TAG = "FocStimDevice"
         const val FOCSTIM_VERSION_MAJOR = 2
         const val FOCSTIM_VERSION_MINIMUM_MINOR = 0
         const val FOCSTIM_VERSION_BRANCH = "main"
         const val TIMEOUT_SETUP_MS = 2000L
         const val TIMEOUT_UPDATE_MS = 4000L
         const val RECONNECT_RETRY_DELAY_MS = 500L
+        /** FOC-Stim 固件错误码：设备已经在输出，拒绝重复启动。 */
+        const val ERROR_ALREADY_PLAYING = 4
+        private const val MAX_ALREADY_PLAYING_RETRIES = 2
+        /** 停止信号请求字段号（RequestSignalStop）。 */
+        private const val FIELD_SIGNAL_STOP = 503
+        private const val FIELD_SIGNAL_START = 502
     }
 
     private val transportListener = object : DeviceTransport.Listener {
         override fun onConnected() {
+            Log.i(TAG, "transport connected (phase=$phase)")
             if (phase == Phase.CONNECTING) onTransportConnected()
         }
 
@@ -121,6 +132,7 @@ class FocStimDevice(
                     null
                 }
                 if (msg == null) {
+                    Log.w(TAG, "protobuf decode error")
                     listener.onDebug("protobuf decode error")
                     continue
                 }
@@ -130,6 +142,7 @@ class FocStimDevice(
 
         override fun onClosed(reason: String?) {
             if (phase == Phase.IDLE) return
+            Log.w(TAG, "transport closed: ${reason ?: "connection closed"} (phase=$phase)")
             handleTransientFailure(reason ?: "connection closed")
         }
     }
@@ -137,12 +150,14 @@ class FocStimDevice(
     /** 开始连接（必须在 engine 线程调用）。 */
     fun start() {
         if (phase != Phase.IDLE) return
+        Log.i(TAG, "start session mode=$sessionMode outputMode=$outputMode")
         sessionToken++
         phase = Phase.CONNECTING
         reconnecting = false
         reconnectDeadline = 0.0
         reconnectScheduled = false
         lastFailureReason = null
+        alreadyPlayingRetries = 0
         oldDict = emptyMap()
         lastRxTime = Clock.now()
         startAttempt()
@@ -150,6 +165,7 @@ class FocStimDevice(
 
     private fun startAttempt() {
         if (phase == Phase.IDLE) return
+        Log.i(TAG, "connection attempt (reconnecting=$reconnecting)")
         val t = transportFactory()
         transport = t
         t.listener = transportListener
@@ -169,6 +185,7 @@ class FocStimDevice(
         if (phase == Phase.IDLE) return
         val now = Clock.now()
         val timeout = reconnectWindowSeconds()
+        Log.w(TAG, "transient failure: $reason (phase=$phase reconnecting=$reconnecting)")
         if (timeout <= 0.0) {
             fail(reason)
             return
@@ -176,8 +193,9 @@ class FocStimDevice(
         lastFailureReason = reason
         if (!reconnecting) {
             reconnecting = true
-            // 从最后一次收到设备数据开始计时，超过设定时间仍未恢复则彻底停止
-            reconnectDeadline = lastRxTime + timeout
+            // 从检测到故障的时刻开始计时，在该时间窗口内持续重试/重连
+            reconnectDeadline = now + timeout
+            Log.i(TAG, "reconnect window started: ${timeout}s")
         }
         if (now >= reconnectDeadline) {
             fail(lastFailureReason ?: reason)
@@ -222,7 +240,7 @@ class FocStimDevice(
         if (phase == Phase.RUNNING && !reconnecting) {
             val timeout = reconnectWindowSeconds()
             if (timeout > 0.0 && now - lastRxTime > timeout) {
-                fail("FOC-Stim request timed out")
+                handleTransientFailure("FOC-Stim request timed out")
                 return
             }
             if (now - lastClearTime >= 1.0) {
@@ -236,19 +254,15 @@ class FocStimDevice(
     /** 主动停止（必须在 engine 线程调用）。reason 为 null 表示正常停止。 */
     fun stop(reason: String? = null) {
         if (phase == Phase.IDLE) return
+        Log.i(TAG, "stopping session: ${reason ?: "normal"} (phase=$phase connected=$connected)")
         sessionToken++
         val t = transport
         val sendStopSignal = connected &&
             sessionMode == DeviceSessionMode.STIMULATION &&
             phase != Phase.CONNECTING &&
             phase != Phase.CONTROL_READY
-        if (sendStopSignal && t != null) {
-            try {
-                val id = nextRequestId()
-                val framed = Hdlc.encode(buildRequestMessage(id, 503, ByteArray(0)))
-                t.send(framed)
-            } catch (_: Exception) {
-            }
+        if (sendStopSignal) {
+            sendStopRequestRaw()
         }
         pending.clear()
         phase = Phase.IDLE
@@ -266,6 +280,7 @@ class FocStimDevice(
 
     private fun onTransportConnected() {
         if (phase != Phase.CONNECTING) return
+        Log.i(TAG, "handshake started")
         connected = true
         lastRxTime = Clock.now()
         listener.onConnected()
@@ -274,8 +289,24 @@ class FocStimDevice(
 
     private fun fail(reason: String) {
         if (phase == Phase.IDLE) return
+        Log.e(TAG, "FOC-Stim failure: $reason")
         listener.onDebug(reason)
         stop(reason)
+    }
+
+    /** 发送停止信号请求（不等待响应，用于启动前清理设备残留运行状态或主动停止）。 */
+    private fun sendStopRequestRaw(): Boolean {
+        val t = transport ?: return false
+        return try {
+            val id = nextRequestId()
+            val framed = Hdlc.encode(buildRequestMessage(id, FIELD_SIGNAL_STOP, ByteArray(0)))
+            val ok = t.send(framed)
+            Log.d(TAG, "request stop signal id=$id sent=$ok")
+            ok
+        } catch (e: Exception) {
+            Log.w(TAG, "request stop signal failed: ${e.message}")
+            false
+        }
     }
 
     private fun nextRequestId(): Int {
@@ -308,6 +339,9 @@ class FocStimDevice(
             if (p.deadline <= now) expired.add(id)
         }
         for (id in expired) {
+            if (phase == Phase.IDLE) break
+            // 前一个超时回调可能已经触发重连并清空了 pending，跳过失效请求
+            if (!pending.containsKey(id)) continue
             val p = pending.remove(id) ?: continue
             p.onTimeout()
         }
@@ -356,7 +390,10 @@ class FocStimDevice(
                 val meters = notif.tracked * (2000.0 / 4096.0) * 1e-6
                 listener.onAs5311(meters)
             }
-            is ParsedNotification.DebugString -> listener.onDebug(notif.message)
+            is ParsedNotification.DebugString -> {
+                Log.d(TAG, "device debug: ${notif.message}")
+                listener.onDebug(notif.message)
+            }
             else -> {}
         }
     }
@@ -479,25 +516,57 @@ class FocStimDevice(
 
     private fun startSignalGeneration() {
         phase = Phase.STARTING
+        alreadyPlayingRetries = 0
+        // 设备可能因上次连接异常/后台中断仍在输出，先发送停止请求清理状态，
+        // 否则固件会以 ERROR_ALREADY_PLAYING(4) 拒绝启动请求。
+        sendStopRequestRaw()
         // 发送初始参数（interval=0），与原版 transmit_dirty_params(0) 一致
         transmitDirtyParams(0)
         if (phase != Phase.STARTING) return
+        sendSignalStartRequest()
+    }
+
+    private fun sendSignalStartRequest() {
+        if (phase != Phase.STARTING) return
         val body = ProtoWriter().varint(1, outputMode.toLong()).toByteArray()
         val sent = sendRequest(
-            field = 502,
+            field = FIELD_SIGNAL_START,
             body = body,
             timeoutMs = TIMEOUT_SETUP_MS,
             onResult = { resp ->
-                if (resp.hasError) {
-                    fail("device error code ${resp.errorCode}")
-                } else {
-                    phase = Phase.RUNNING
-                    reconnecting = false
-                    reconnectDeadline = 0.0
-                    lastFailureReason = null
-                    lastRxTime = Clock.now()
-                    lastClearTime = Clock.now()
-                    listener.onRunning()
+                if (phase == Phase.STARTING) {
+                    if (resp.hasError) {
+                        val errorName = if (resp.errorCode == ERROR_ALREADY_PLAYING) {
+                            " (ERROR_ALREADY_PLAYING)"
+                        } else {
+                            ""
+                        }
+                        Log.w(TAG, "signal start rejected: error code ${resp.errorCode}$errorName")
+                        if (resp.errorCode == ERROR_ALREADY_PLAYING &&
+                            alreadyPlayingRetries < MAX_ALREADY_PLAYING_RETRIES
+                        ) {
+                            alreadyPlayingRetries++
+                            Log.w(TAG, "device already playing, sending stop and retrying start ($alreadyPlayingRetries)")
+                            sendStopRequestRaw()
+                            val token = sessionToken
+                            handler.postDelayed({
+                                if (token == sessionToken && phase == Phase.STARTING) {
+                                    sendSignalStartRequest()
+                                }
+                            }, 200L)
+                        } else {
+                            fail("device error code ${resp.errorCode}")
+                        }
+                    } else {
+                        phase = Phase.RUNNING
+                        reconnecting = false
+                        reconnectDeadline = 0.0
+                        lastFailureReason = null
+                        lastRxTime = Clock.now()
+                        lastClearTime = Clock.now()
+                        Log.i(TAG, "signal generation started")
+                        listener.onRunning()
+                    }
                 }
             },
             onTimeout = { handleTransientFailure("timeout starting signal") },

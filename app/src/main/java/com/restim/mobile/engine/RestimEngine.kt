@@ -5,7 +5,9 @@ import android.content.SharedPreferences
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.util.Log
 import com.restim.mobile.R
+import com.restim.mobile.RestimService
 import com.restim.mobile.ble.BleFocStimLink
 import com.restim.mobile.device.BleTransportAdapter
 import com.restim.mobile.device.DeviceSessionMode
@@ -456,6 +458,8 @@ class RestimEngine(context: Context) {
         if (host.isEmpty()) return
         errorDetail = null
         state = EngineState.CONNECTING
+        RestimService.start(appContext)
+        Log.i(TAG, "starting WiFi stimulation to $host")
         volume.setPlayState(true)
         val algo = createAlgorithm()
         algorithm = algo
@@ -483,6 +487,8 @@ class RestimEngine(context: Context) {
         stopControlSession()
         errorDetail = null
         state = EngineState.CONNECTING
+        RestimService.start(appContext)
+        Log.i(TAG, "starting BLE stimulation to $address")
         volume.setPlayState(true)
         val algo = createAlgorithm()
         algorithm = algo
@@ -513,6 +519,7 @@ class RestimEngine(context: Context) {
                 state = EngineState.IDLE
                 errorDetail = null
                 volume.setPlayState(false)
+                RestimService.stop(appContext)
                 publishSnapshot()
             }
         }
@@ -744,7 +751,9 @@ class RestimEngine(context: Context) {
         override fun onSignalStats(transformer: Float, voltage: Float) {}
         override fun onSkinResistance(a: ComplexNumber, b: ComplexNumber, c: ComplexNumber, d: ComplexNumber) {}
         override fun onBattery(soc: Float) {}
-        override fun onDebug(message: String) {}
+        override fun onDebug(message: String) {
+            Log.w(TAG, "control device message: $message")
+        }
         override fun onFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String) {
             handleFirmwareVersion(major, minor, revision, branch)
         }
@@ -1038,19 +1047,27 @@ class RestimEngine(context: Context) {
 
     private val deviceListener = object : FocStimListener {
         override fun onConnected() {
+            Log.i(TAG, "device transport connected")
             if (state == EngineState.CONNECTING) state = EngineState.STARTING
         }
 
         override fun onRunning() {
+            Log.i(TAG, "device is running")
             state = EngineState.RUNNING
         }
 
         override fun onStopped(reason: String?) {
+            if (reason != null) {
+                Log.e(TAG, "stimulation stopped: $reason")
+            } else {
+                Log.i(TAG, "stimulation stopped")
+            }
             state = EngineState.IDLE
             errorDetail = reason
             device = null
             algorithm = null
             volume.setPlayState(false)
+            RestimService.stop(appContext)
             val wasBle = bleSessionAdapter != null
             bleSessionAdapter = null
             if (wasBle && connectionMode == ConnectionMode.BLE && bleLink.isConnected) {
@@ -1084,7 +1101,7 @@ class RestimEngine(context: Context) {
         }
 
         override fun onDebug(message: String) {
-            // 原版仅写入日志；此处保留空实现
+            Log.w(TAG, "device message: $message")
         }
 
         override fun onFirmwareVersion(major: Int, minor: Int, revision: Int, branch: String) {
@@ -1492,6 +1509,7 @@ class RestimEngine(context: Context) {
     }
 
     companion object {
+        private const val TAG = "RestimEngine"
         const val PREFS_NAME = "restim_mobile"
     }
 }
