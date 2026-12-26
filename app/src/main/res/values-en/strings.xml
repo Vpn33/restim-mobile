@@ -335,6 +335,9 @@
     <string name="funscript_pause">Pause</string>
     <string name="funscript_resume">Resume</string>
     <string name="funscript_stop">Stop</string>
+    <string name="funscript_save_as">Save as</string>
+    <string name="funscript_save_ok_fmt">Saved: %s</string>
+    <string name="funscript_save_failed_fmt">Save failed: %s</string>
     <string name="funscript_loop">Loop playback</string>
     <string name="funscript_convert_title">Convert Funscript</string>
     <string name="funscript_convert_hint">Uses the files loaded above. Choose an output folder when prompted; converted results are saved as .funscript files.</string>
@@ -355,6 +358,9 @@
     <string name="funscript_convert_missing_fmt">Missing files required for conversion: %s</string>
     <string name="funscript_convert_failed_fmt">Conversion failed: %s</string>
     <string name="funscript_finished">Funscript finished; output stopped</string>
+    <string name="funscript_web_loaded_fmt">Loaded script from Web: %s</string>
+    <string name="funscript_web_api_fmt">Web control API (howl-faptap, port 4696):\n%s</string>
+    <string name="funscript_web_api_unavailable">Web control API listening on port 4696 (no LAN IP detected)</string>
     <string name="funscript_role_1d">1D</string>
     <string name="funscript_picker_failed">Unable to open file picker</string>
 

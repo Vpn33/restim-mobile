@@ -537,7 +537,9 @@ class MainActivity : Activity() {
             )
         }
         val buildFunscript: () -> Panel = {
-            buildFunscriptPanel(ctx, engine, ::launchFunscriptFilePicker, ::launchFunscriptConvertTree)
+            buildFunscriptPanel(
+                ctx, engine, ::launchFunscriptFilePicker, ::launchFunscriptConvertTree, ::launchFunscriptSaveTree
+            )
         }
         when (mode) {
             DeviceMode.THREE_PHASE -> {
@@ -928,6 +930,21 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun launchFunscriptSaveTree() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        try {
+            startActivityForResult(intent, REQUEST_FUNSCRIPT_SAVE_TREE)
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.funscript_picker_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data == null) return
@@ -958,6 +975,17 @@ class MainActivity : Activity() {
                     pendingFunscriptConvertProbability,
                     treeUri,
                 )
+            }
+            REQUEST_FUNSCRIPT_SAVE_TREE -> {
+                val treeUri = data.data ?: return
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    )
+                } catch (_: Exception) {
+                }
+                engine.saveLoadedFunscripts(treeUri)
             }
         }
     }
@@ -1079,5 +1107,6 @@ class MainActivity : Activity() {
         private const val REQUEST_WIFI_PERMISSIONS = 1002
         private const val REQUEST_FUNSCRIPT_FILES = 1003
         private const val REQUEST_FUNSCRIPT_CONVERT_TREE = 1004
+        private const val REQUEST_FUNSCRIPT_SAVE_TREE = 1005
     }
 }

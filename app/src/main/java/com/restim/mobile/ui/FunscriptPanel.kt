@@ -16,6 +16,7 @@ import com.restim.mobile.engine.EngineState
 import com.restim.mobile.engine.RestimEngine
 import com.restim.mobile.engine.UiSnapshot
 import com.restim.mobile.funscript.FunscriptConvertMode
+import com.restim.mobile.web.WebControlServer
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -33,11 +34,22 @@ fun buildFunscriptPanel(
     engine: RestimEngine,
     onPickFiles: () -> Unit,
     onRequestConvert: (mode: Int, probabilityPercent: Double) -> Unit,
+    onSaveLoaded: () -> Unit,
 ): Panel {
     val root = ctx.verticalLayout()
 
     // ---------------- 播放 ----------------
     val playCard = ctx.makeCard(ctx.getString(R.string.funscript_play_title))
+
+    val webUrls = WebControlServer.localAddresses()
+    val webInfo = if (webUrls.isEmpty()) {
+        ctx.getString(R.string.funscript_web_api_unavailable)
+    } else {
+        ctx.getString(R.string.funscript_web_api_fmt, webUrls.joinToString("\n"))
+    }
+    playCard.addView(ctx.textView(webInfo, 12f, true, Palette.TEXT_DIM).apply {
+        setPadding(0, 0, 0, ctx.dpPx(6f))
+    })
 
     val fileButtons = ctx.horizontalLayout()
     fun smallButton(label: String, onClick: () -> Unit): Button = Button(ctx).apply {
@@ -98,8 +110,12 @@ fun buildFunscriptPanel(
         if (lastPlaying) engine.pauseFunscript() else engine.playFunscript()
     }
     val stopButton = smallButton(ctx.getString(R.string.funscript_stop)) { engine.stopFunscript() }
+    val saveAsButton = smallButton(ctx.getString(R.string.funscript_save_as)) { onSaveLoaded() }
     controlRow.addView(playPauseButton)
     controlRow.addView(stopButton, LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply { setMargins(ctx.dpPx(8f), 0, 0, 0) })
+    controlRow.addView(saveAsButton, LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
     ).apply { setMargins(ctx.dpPx(8f), 0, 0, 0) })
     playCard.addView(controlRow)
@@ -221,6 +237,7 @@ fun buildFunscriptPanel(
             playPauseButton.isEnabled = hasFiles
             clearButton.isEnabled = hasFiles
             convertButton.isEnabled = hasFiles
+            saveAsButton.isEnabled = hasFiles
             stopButton.isEnabled = snap.funscriptPlaying || snap.funscriptPaused
             if (loopCheck.isChecked != snap.funscriptLoop) {
                 suppressLoop = true

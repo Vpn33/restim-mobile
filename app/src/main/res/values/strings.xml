@@ -335,6 +335,9 @@
     <string name="funscript_pause">暂停</string>
     <string name="funscript_resume">继续</string>
     <string name="funscript_stop">停止</string>
+    <string name="funscript_save_as">另存为</string>
+    <string name="funscript_save_ok_fmt">已保存：%s</string>
+    <string name="funscript_save_failed_fmt">保存失败：%s</string>
     <string name="funscript_loop">循环播放</string>
     <string name="funscript_convert_title">转换 Funscript</string>
     <string name="funscript_convert_hint">使用上方已加载的文件进行转换；点击后选择输出目录，转换结果会保存为 .funscript 文件。</string>
@@ -355,6 +358,9 @@
     <string name="funscript_convert_missing_fmt">缺少转换所需文件：%s</string>
     <string name="funscript_convert_failed_fmt">转换失败：%s</string>
     <string name="funscript_finished">Funscript 播放结束，已停止输出</string>
+    <string name="funscript_web_loaded_fmt">Web 已加载脚本：%s</string>
+    <string name="funscript_web_api_fmt">Web 控制接口（howl-faptap，端口 4696）：\n%s</string>
+    <string name="funscript_web_api_unavailable">Web 控制接口已监听端口 4696（未检测到局域网 IP）</string>
     <string name="funscript_role_1d">1D</string>
     <string name="funscript_picker_failed">无法打开文件选择器</string>
 

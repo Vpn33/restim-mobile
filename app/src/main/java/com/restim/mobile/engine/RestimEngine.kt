@@ -681,6 +681,25 @@ class RestimEngine(context: Context) {
         }
     }
 
+    /** Web 接口（howl-faptap）加载远程 funscript。 */
+    fun loadRemoteFunscript(title: String, script: Funscript) {
+        engineHandler.post {
+            val wasActive = funscriptPlayback.isActive
+            if (wasActive) stopStimulationInternal()
+            val safeTitle = title.trim().ifEmpty { "funscript" }
+            val fileName = if (safeTitle.lowercase().endsWith(".funscript")) {
+                safeTitle
+            } else {
+                "$safeTitle.funscript"
+            }
+            funscriptPlayback.setFiles(listOf(LoadedFunscript(fileName, "", script)))
+            funscriptFileInfos = funscriptPlayback.fileInfos()
+            funscriptMessage = appContext.getString(R.string.funscript_web_loaded_fmt, safeTitle)
+            Log.i(TAG, "loaded web funscript '$safeTitle' points=${script.pointCount}")
+            publishSnapshot()
+        }
+    }
+
     fun clearFunscripts() {
         engineHandler.post {
             val wasActive = funscriptPlayback.isActive
@@ -784,6 +803,37 @@ class RestimEngine(context: Context) {
         engineHandler.post {
             if (!funscriptPlayback.hasLoaded()) return@post
             funscriptPlayback.seek(seconds, Clock.now())
+            publishSnapshot()
+        }
+    }
+
+    /** 将当前已加载的 funscript 文件另存到用户选择的 SAF 目录。 */
+    fun saveLoadedFunscripts(treeUri: Uri) {
+        engineHandler.post {
+            val files = funscriptPlayback.loadedFiles()
+            if (files.isEmpty()) {
+                funscriptMessage = appContext.getString(R.string.funscript_no_files)
+                publishSnapshot()
+                return@post
+            }
+            try {
+                val unsafe = Regex("[\\\\/:*?\"<>|]")
+                val outputs = files.map { f ->
+                    val safeName = f.fileName.replace(unsafe, "_").ifEmpty { "funscript.funscript" }
+                    val fileName = if (safeName.lowercase().endsWith(".funscript")) safeName else "$safeName.funscript"
+                    fileName to Funscript.toJson(f.script)
+                }
+                val written = FunscriptFileStore.writeFilesToTree(appContext, treeUri, outputs)
+                funscriptMessage = appContext.getString(
+                    R.string.funscript_save_ok_fmt, written.joinToString(", ")
+                )
+                Log.i(TAG, "saved loaded funscripts: ${written.joinToString(", ")}")
+            } catch (e: Exception) {
+                Log.w(TAG, "save loaded funscripts failed: ${e.message}")
+                funscriptMessage = appContext.getString(
+                    R.string.funscript_save_failed_fmt, e.message ?: e.javaClass.simpleName
+                )
+            }
             publishSnapshot()
         }
     }
