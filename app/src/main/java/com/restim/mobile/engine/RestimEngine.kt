@@ -830,6 +830,7 @@ class RestimEngine(context: Context) {
             if (sameDevice) {
                 startControlSessionIfNeeded()
                 saveSoon()
+                requestWifiIp()
                 publishSnapshot()
                 return@post
             }
