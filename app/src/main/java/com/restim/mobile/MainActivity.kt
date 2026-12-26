@@ -527,7 +527,8 @@ class MainActivity : Activity() {
         }
         val buildConnection: () -> Panel = {
             buildConnectionPanel(
-                ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked
+                ctx, engine, ::onBleScanClicked, { engine.stopBleScan() }, ::onBleDeviceSelected, ::onWifiScanClicked,
+                { action -> runWithWifiScanPermission(action) },
             )
         }
         when (mode) {
@@ -814,9 +815,19 @@ class MainActivity : Activity() {
         runWithBlePermission({ engine.startBleScan() })
     }
 
-    /** WiFi 扫描需要定位权限（Android 6+ 为运行时危险权限）。 */
+    /** WiFi 扫描/读取当前 WiFi 在 Android 13+ 还需要“附近的 Wi-Fi 设备”权限。 */
+    private fun requiredWifiScanPermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.NEARBY_WIFI_DEVICES,
+            )
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+
     private fun hasWifiScanPermission(): Boolean =
-        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        requiredWifiScanPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     private fun runWithWifiScanPermission(onGranted: () -> Unit, onDenied: (() -> Unit)? = null) {
         if (hasWifiScanPermission()) {
@@ -825,7 +836,7 @@ class MainActivity : Activity() {
         }
         pendingWifiAction = onGranted
         pendingWifiDenied = onDenied
-        requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION), REQUEST_WIFI_PERMISSIONS)
+        requestPermissions(requiredWifiScanPermissions(), REQUEST_WIFI_PERMISSIONS)
     }
 
     private fun onWifiScanClicked() {

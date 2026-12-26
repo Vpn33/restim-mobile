@@ -301,6 +301,10 @@
     <string name="wifi_password_hint">WiFi password</string>
     <string name="wifi_send">Send WiFi</string>
     <string name="wifi_read_ip">Read device IP</string>
+    <string name="wifi_send_current">Send current phone WiFi</string>
+    <string name="wifi_current_unavailable">Unable to read the connected WiFi. Make sure WiFi is connected and location / nearby Wi-Fi permissions are granted.</string>
+    <string name="wifi_current_location_off">System location service is off. Android requires Location to be enabled to read the current WiFi name. Opening location settings.</string>
+    <string name="wifi_current_need_password_fmt">Filled current WiFi: %s. Enter the WiFi password, then send again.</string>
     <string name="wifi_ssid_empty">Please enter the WiFi name</string>
     <string name="wifi_ssid_too_long">WiFi name too long (max 32 bytes)</string>
     <string name="wifi_password_too_long">WiFi password too long (max 64 bytes)</string>

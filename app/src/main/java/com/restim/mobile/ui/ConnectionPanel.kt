@@ -1,7 +1,16 @@
 package com.restim.mobile.ui
 
 import android.content.Context
+import android.content.Intent
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.provider.Settings
 import android.text.InputType
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -13,6 +22,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
+import android.widget.Toast
 import com.restim.mobile.R
 import com.restim.mobile.ble.BleDeviceEntry
 import com.restim.mobile.ble.BleFocStimLink
@@ -21,6 +31,108 @@ import com.restim.mobile.engine.EngineState
 import com.restim.mobile.engine.RestimEngine
 
 /** 连接标签页：连接方式切换、BLE 设备扫描/连接、WiFi 名称与密码下发。 */
+private const val TAG = "ConnectionPanel"
+
+private class WifiSsidReadResult(val ssid: String?, val errorRes: Int?)
+
+private fun parseSsid(raw: String?): String? {
+    val value = raw?.trim() ?: return null
+    if (value.isEmpty() || value == "<unknown ssid>" || value == WifiManager.UNKNOWN_SSID) return null
+    if (value.length >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+        val unquoted = value.substring(1, value.length - 1)
+        return unquoted.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
+    }
+    // 无法按 UTF-8 解码时系统会返回十六进制 SSID
+    if (value.length >= 2 && value.length % 2 == 0 &&
+        value.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    ) {
+        return try {
+            val bytes = ByteArray(value.length / 2) { i ->
+                value.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+            String(bytes, Charsets.UTF_8).takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+    return value
+}
+
+private fun isLocationServiceEnabled(context: Context): Boolean {
+    return try {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm?.isLocationEnabled == true
+        } else {
+            @Suppress("DEPRECATION")
+            val mode = Settings.Secure.getInt(
+                context.contentResolver,
+                Settings.Secure.LOCATION_MODE,
+                Settings.Secure.LOCATION_MODE_OFF,
+            )
+            mode != Settings.Secure.LOCATION_MODE_OFF
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+private fun readCurrentWifiSsid(context: Context): WifiSsidReadResult {
+    val appContext = context.applicationContext
+    return try {
+        if (!isLocationServiceEnabled(appContext)) {
+            Log.w(TAG, "readCurrentWifiSsid: location service is disabled")
+            return WifiSsidReadResult(null, R.string.wifi_current_location_off)
+        }
+        val candidates = ArrayList<WifiInfo?>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            try {
+                val network = cm?.activeNetwork
+                val caps = if (network != null) cm?.getNetworkCapabilities(network) else null
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    candidates.add(caps.transportInfo as? WifiInfo)
+                }
+                // 部分机型当前活跃网络可能是蜂窝网络，遍历所有网络查找已连接的 WiFi
+                @Suppress("DEPRECATION")
+                for (n in cm?.allNetworks ?: emptyArray()) {
+                    val c = cm?.getNetworkCapabilities(n) ?: continue
+                    if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                        candidates.add(c.transportInfo as? WifiInfo)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "readCurrentWifiSsid: connectivity query failed: ${e.message}")
+            }
+        }
+        @Suppress("DEPRECATION")
+        val wm = appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        try {
+            @Suppress("DEPRECATION")
+            candidates.add(wm?.connectionInfo)
+        } catch (e: Exception) {
+            Log.w(TAG, "readCurrentWifiSsid: getConnectionInfo failed: ${e.message}")
+        }
+        for (info in candidates) {
+            val raw = try {
+                info?.ssid
+            } catch (_: Exception) {
+                null
+            }
+            val ssid = parseSsid(raw)
+            if (ssid != null) {
+                Log.i(TAG, "readCurrentWifiSsid: got current SSID")
+                return WifiSsidReadResult(ssid, null)
+            }
+        }
+        Log.w(TAG, "readCurrentWifiSsid: no valid SSID (candidates=${candidates.size})")
+        WifiSsidReadResult(null, R.string.wifi_current_unavailable)
+    } catch (e: Exception) {
+        Log.w(TAG, "readCurrentWifiSsid failed: ${e.message}")
+        WifiSsidReadResult(null, R.string.wifi_current_unavailable)
+    }
+}
+
 fun buildConnectionPanel(
     ctx: Context,
     engine: RestimEngine,
@@ -28,6 +140,7 @@ fun buildConnectionPanel(
     onStopScan: () -> Unit,
     onConnectDevice: (BleDeviceEntry) -> Unit,
     onStartWifiScan: () -> Unit,
+    runWithWifiPermission: (() -> Unit) -> Unit,
 ): Panel {
     val root = ctx.verticalLayout()
 
@@ -179,6 +292,43 @@ fun buildConnectionPanel(
         ).apply { setMargins(ctx.dpPx(8f), 0, 0, 0) },
     )
     wifiCard.addView(wifiButtons)
+
+    val sendCurrentWifiButton = smallButton(ctx.getString(R.string.wifi_send_current)) {
+        runWithWifiPermission {
+            val result = readCurrentWifiSsid(ctx)
+            val ssid = result.ssid
+            if (ssid == null) {
+                Toast.makeText(
+                    ctx,
+                    ctx.getString(result.errorRes ?: R.string.wifi_current_unavailable),
+                    Toast.LENGTH_LONG,
+                ).show()
+                if (result.errorRes == R.string.wifi_current_location_off) {
+                    try {
+                        ctx.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    } catch (_: Exception) {
+                    }
+                }
+            } else {
+                ssidInput.setText(ssid)
+                val password = passwordInput.text.toString()
+                if (password.isEmpty()) {
+                    Toast.makeText(
+                        ctx,
+                        ctx.getString(R.string.wifi_current_need_password_fmt, ssid),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    engine.setWifiCredentials(ssid, password)
+                }
+            }
+        }
+    }.apply {
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, ctx.dpPx(4f), 0, 0) }
+    }
+    wifiCard.addView(sendCurrentWifiButton)
 
     val wifiMessageView = ctx.textView("", 12f, true, Palette.PRIMARY).apply {
         setPadding(0, ctx.dpPx(4f), 0, 0)

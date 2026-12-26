@@ -301,6 +301,10 @@
     <string name="wifi_password_hint">WiFi 密码</string>
     <string name="wifi_send">下发 WiFi</string>
     <string name="wifi_read_ip">读取设备 IP</string>
+    <string name="wifi_send_current">发送当前手机 WiFi</string>
+    <string name="wifi_current_unavailable">无法获取当前连接的 WiFi，请确认已连接 WiFi 并授予定位/附近 Wi-Fi 设备权限</string>
+    <string name="wifi_current_location_off">系统定位服务未开启，Android 需要开启“位置信息”才能读取当前 WiFi 名称，已为你打开定位设置</string>
+    <string name="wifi_current_need_password_fmt">已填入当前 WiFi：%s，请输入 WiFi 密码后再发送</string>
     <string name="wifi_ssid_empty">请填写 WiFi 名称</string>
     <string name="wifi_ssid_too_long">WiFi 名称过长（最多 32 字节）</string>
     <string name="wifi_password_too_long">WiFi 密码过长（最多 64 字节）</string>
